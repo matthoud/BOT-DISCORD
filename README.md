@@ -266,6 +266,20 @@ docker compose exec db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > sauv
 
 ### Sans Docker (systemd)
 
+**Installation existante, dans n'importe quel dossier** (par exemple `/discord-bot`) : depuis le
+dossier du bot, une seule fois, arrêtez le bot s'il tourne déjà à la main, puis lancez
+
+```bash
+sudo bash scripts/install-service.sh
+```
+
+Le script compile le bot, crée le service `discord-bot` adapté au dossier et à son propriétaire,
+puis le démarre. Le bot démarre ensuite avec le serveur, applique les migrations en attente et
+redémarre s'il s'arrête ; si la base n'est pas encore prête au démarrage, il réessaie toutes les
+10 secondes. Après une mise à jour : `npm run build` puis `systemctl restart discord-bot`.
+
+**Nouvelle installation avec un utilisateur dédié**, dans `/opt/discord-bot` :
+
 ```bash
 # Node.js 22 (dépôt NodeSource) et PostgreSQL
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -

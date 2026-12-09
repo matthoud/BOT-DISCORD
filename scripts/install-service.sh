@@ -3,17 +3,19 @@
 # À lancer depuis le dossier du bot, une seule fois :
 #   sudo bash scripts/install-service.sh
 # Le service tourne sous l'utilisateur propriétaire du dossier.
-set -euo pipefail
+set -Eeuo pipefail
 
 SERVICE_NAME="discord-bot"
 UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 
 fail() {
-  echo "Erreur : $*" >&2
+  printf 'Erreur : %s\n' "$*" >&2
   exit 1
 }
+trap 'fail "échec inattendu à la ligne ${LINENO}."' ERR
 
 [[ "$(id -u)" -eq 0 ]] || fail "lancez ce script avec sudo (ou en root)."
+command -v systemctl >/dev/null || fail "systemd est introuvable sur ce serveur."
 
 BOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ -f "${BOT_DIR}/package.json" ]] || fail "package.json introuvable dans ${BOT_DIR}."
@@ -24,22 +26,26 @@ NODE_BIN="$(command -v node || true)"
 BOT_USER="$(stat -c '%U' "${BOT_DIR}")"
 BOT_GROUP="$(stat -c '%G' "${BOT_DIR}")"
 
-echo "Dossier du bot : ${BOT_DIR}"
-echo "Utilisateur    : ${BOT_USER}"
-echo "Node.js        : ${NODE_BIN} ($("${NODE_BIN}" --version))"
+printf 'Dossier du bot : %s\nUtilisateur    : %s\nNode.js        : %s (%s)\n' "${BOT_DIR}" "${BOT_USER}" "${NODE_BIN}" "$("${NODE_BIN}" --version)"
 
 # Le service lance la version compilée : elle doit exister et être à jour.
-echo "Compilation du bot (npm run build)..."
-(cd "${BOT_DIR}" && sudo -u "${BOT_USER}" npm run build) || fail "la compilation a échoué."
+printf 'Compilation du bot (npm run build)...\n'
+# runuser est toujours présent sur Debian, contrairement à sudo.
+(cd "${BOT_DIR}" && runuser -u "${BOT_USER}" -- npm run build) || fail "la compilation a échoué."
 mkdir -p "${BOT_DIR}/logs"
 chown "${BOT_USER}:${BOT_GROUP}" "${BOT_DIR}/logs"
 
-cat > "${UNIT_FILE}" <<EOF
+# Écriture dans un fichier temporaire puis remplacement en une fois : jamais de fichier à moitié écrit.
+TMP_UNIT="$(mktemp)"
+trap 'rm -f "${TMP_UNIT}"' EXIT
+cat > "${TMP_UNIT}" <<EOF
 # Généré par scripts/install-service.sh : relancez ce script plutôt que de modifier ce fichier.
 [Unit]
 Description=Bot Discord
 After=network-online.target postgresql.service docker.service
 Wants=network-online.target
+# Aucune limite de redémarrages : le bot réessaie tant que la base n'est pas prête.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -55,7 +61,6 @@ ExecStart=${NODE_BIN} dist/index.js
 # le bot réessaie toutes les 10 secondes au lieu d'abandonner.
 Restart=always
 RestartSec=10
-StartLimitIntervalSec=0
 
 NoNewPrivileges=true
 PrivateTmp=true
@@ -63,6 +68,7 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF
+install -m 644 "${TMP_UNIT}" "${UNIT_FILE}"
 
 systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}" >/dev/null
@@ -70,9 +76,9 @@ systemctl restart "${SERVICE_NAME}"
 sleep 3
 
 if systemctl is-active --quiet "${SERVICE_NAME}"; then
-  echo "Service ${SERVICE_NAME} installé et démarré. Il se relancera à chaque redémarrage du serveur."
+  printf 'Service %s installé et démarré. Il se relancera à chaque redémarrage du serveur.\n' "${SERVICE_NAME}"
 else
-  echo "Le service est installé mais ne tourne pas encore. Consultez : journalctl -u ${SERVICE_NAME} -n 50" >&2
+  printf 'Le service est installé mais ne tourne pas encore. Consultez : journalctl -u %s -n 50\n' "${SERVICE_NAME}" >&2
   exit 1
 fi
 cat <<EOF

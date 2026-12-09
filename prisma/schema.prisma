@@ -65,6 +65,8 @@ model GuildConfig {
   securityIncidents   SecurityIncident[]
   quarantineRecords   QuarantineRecord[]
   raidSnapshots       RaidChannelSnapshot[]
+  verificationConfig  VerificationConfig?
+  verifications       MemberVerification[]
 }
 
 /// Préférences propres à un utilisateur (indépendantes des serveurs).
@@ -909,4 +911,46 @@ model RaidChannelSnapshot {
   guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
 
   @@unique([guildId, channelId])
+}
+
+/// Vérification des nouveaux membres d'un serveur.
+model VerificationConfig {
+  guildId          String   @id
+  enabled          Boolean  @default(false)
+  /// Salon et message portant le bouton de vérification.
+  channelId        String?
+  messageId        String?
+  /// Rôle donné après la vérification.
+  verifiedRoleId   String?
+  /// Rôle porté en attendant la vérification (facultatif).
+  unverifiedRoleId String?
+  /// Délai laissé pour se vérifier, en minutes ; 0 = aucun.
+  timeoutMinutes   Int      @default(0)
+  /// À l'échéance : exclure le membre (vrai) ou seulement prévenir le staff (faux).
+  kickOnTimeout    Boolean  @default(false)
+  /// Méthode de vérification (« button » ; d'autres, comme un CAPTCHA, pourront s'ajouter).
+  method           String   @default("button")
+  updatedAt        DateTime @updatedAt
+
+  guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+}
+
+/// Vérification d'un membre : en attente, validée ou arrivée à échéance. Une seule par membre et par serveur.
+model MemberVerification {
+  id         Int       @id @default(autoincrement())
+  guildId    String
+  userId     String
+  joinedAt   DateTime  @default(now())
+  expiresAt  DateTime?
+  verifiedAt DateTime?
+  /// Échéance traitée (membre exclu ou staff prévenu).
+  expiredAt  DateTime?
+  /// Vrai si le membre a été exclu à l'échéance.
+  kicked     Boolean   @default(false)
+
+  guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+
+  @@unique([guildId, userId])
+  @@index([verifiedAt, expiredAt, expiresAt])
+  @@index([guildId, joinedAt(sort: Desc)])
 }

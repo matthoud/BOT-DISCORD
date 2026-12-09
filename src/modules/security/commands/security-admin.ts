@@ -19,6 +19,11 @@ import { assertMemberCanAccess } from '../../../utils/interaction';
 import { buildIncidentEmbed, resolveAlertChannel } from '../services/alerts';
 import { setupQuarantine } from '../services/quarantine.setup';
 import {
+  disableVerification,
+  setupVerification,
+  verificationSetupOptions,
+} from '../services/verification.setup';
+import {
   antiraidOptions,
   describeRaidConfig,
   handleAntiraid,
@@ -133,7 +138,13 @@ const command: Command = {
     .addSubcommand((sub) => antiraidOptions(sub))
     .addSubcommand((sub) => raidChannelOptions(sub, true))
     .addSubcommand((sub) => raidChannelOptions(sub, false))
-    .addSubcommand((sub) => newAccountOptions(sub)),
+    .addSubcommand((sub) => newAccountOptions(sub))
+    .addSubcommand((sub) => verificationSetupOptions(sub))
+    .addSubcommand((sub) =>
+      sub
+        .setName('verification-disable')
+        .setDescription('Désactive la vérification et retire son message.'),
+    ),
   userPermissions: [PermissionFlagsBits.ManageGuild],
   cooldown: 3,
 
@@ -229,6 +240,8 @@ const command: Command = {
     if (subcommand === 'raid-channel-add') return handleRaidChannel(interaction, true);
     if (subcommand === 'raid-channel-remove') return handleRaidChannel(interaction, false);
     if (subcommand === 'new-accounts') return handleNewAccounts(interaction);
+    if (subcommand === 'verification-setup') return setupVerification(interaction);
+    if (subcommand === 'verification-disable') return disableVerification(interaction);
 
     // Exemptions.
     const add = subcommand === 'exempt-add';

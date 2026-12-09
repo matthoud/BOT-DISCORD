@@ -8,6 +8,11 @@ import {
   listIncidents,
   type IncidentFilters,
 } from '../../../core/database/repositories/security.repository';
+import {
+  countVerifications,
+  listVerifications,
+  type VerificationStatus,
+} from '../../../core/database/repositories/verification.repository';
 import { BotError } from '../../../core/errors/BotError';
 import { baseEmbed, successEmbed } from '../../../core/ui/embeds';
 import { paginate } from '../../../core/ui/paginate';
@@ -114,6 +119,23 @@ const command: Command = {
             .setName('lever-quarantaines')
             .setDescription('Lever aussi les quarantaines posées par l’anti-raid (non par défaut)'),
         ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('verifications')
+        .setDescription(
+          'Journal des vérifications de membres : en attente, validées, arrivées à échéance.',
+        )
+        .addStringOption((option) =>
+          option
+            .setName('statut')
+            .setDescription('Statut')
+            .addChoices(
+              { name: 'En attente', value: 'pending' },
+              { name: 'Validées', value: 'verified' },
+              { name: 'Arrivées à échéance', value: 'expired' },
+            ),
+        ),
     ),
   userPermissions: [PermissionFlagsBits.ModerateMembers],
   cooldown: 3,
@@ -121,6 +143,34 @@ const command: Command = {
   async execute(interaction) {
     const guildId = interaction.guildId;
     const subcommand = interaction.options.getSubcommand();
+
+    if (subcommand === 'verifications') {
+      const status = interaction.options.getString('statut') as VerificationStatus | null;
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const total = await countVerifications(guildId, status);
+      const title = `✅ Vérifications (${total})`;
+      if (total === 0) {
+        await interaction.editReply({
+          embeds: [baseEmbed().setTitle(title).setDescription('Aucune vérification enregistrée.')],
+        });
+        return;
+      }
+      await paginate(interaction, Math.ceil(total / PAGE_SIZE), async (page) => {
+        const rows = await listVerifications(guildId, status, page, PAGE_SIZE);
+        const lines = rows.map((row) => {
+          const state = row.verifiedAt
+            ? `✅ vérifié ${timestamp(row.verifiedAt, 'R')}`
+            : row.expiredAt
+              ? row.kicked
+                ? `👢 exclu ${timestamp(row.expiredAt, 'R')}`
+                : `⚠️ non vérifié à l’échéance ${timestamp(row.expiredAt, 'R')}`
+              : `⏳ en attente${row.expiresAt ? `, échéance ${timestamp(row.expiresAt, 'R')}` : ''}`;
+          return `<@${row.userId}> · arrivé ${timestamp(row.joinedAt, 'R')} · ${state}`;
+        });
+        return baseEmbed().setTitle(title).setDescription(lines.join('\n'));
+      });
+      return;
+    }
 
     if (subcommand === 'raid-start') {
       const level = interaction.options.getString('niveau', true) as SecurityLevel;

@@ -1207,6 +1207,16 @@ Revient au niveau normal et restaure les salons verrouillés.
 |---|---|---|
 | `lever-quarantaines` | oui / non | Lever aussi les quarantaines posées par l’anti-raid (non par défaut) |
 
+#### /security verifications
+
+Journal des vérifications de membres : en attente, validées, arrivées à échéance.
+
+`/security verifications [statut]`
+
+| Option | Type | Description |
+|---|---|---|
+| `statut` | texte | Statut — choix : En attente, Validées, Arrivées à échéance |
+
 ### /security-admin
 
 Configure la sécurité du serveur.
@@ -1320,6 +1330,28 @@ Règle le traitement des comptes Discord récents (jamais de bannissement).
 | `age-min` | nombre entier, min. 0, max. 365 | Âge en jours en dessous duquel un compte est récent (0 : désactivé) |
 | `alerte` | texte | Signaler au staff — choix : À partir du risque faible, À partir du risque moyen, À partir du risque élevé, Jamais |
 | `quarantaine` | texte | Mettre en quarantaine — choix : À partir du risque faible, À partir du risque moyen, À partir du risque élevé, Jamais |
+
+#### /security-admin verification-setup
+
+Publie le message de vérification et active la vérification des nouveaux membres.
+
+`/security-admin verification-setup salon role-verifie [role-non-verifie] [delai] [exclure] [membres-actuels] [message]`
+
+| Option | Type | Description |
+|---|---|---|
+| `salon` | salon, obligatoire | Salon du message de vérification |
+| `role-verifie` | rôle, obligatoire | Rôle donné après la vérification |
+| `role-non-verifie` | rôle | Rôle porté en attendant la vérification (facultatif) |
+| `delai` | nombre entier, min. 0, max. 43200 | Délai pour se vérifier, en minutes (0 : aucun) |
+| `exclure` | oui / non | À l’échéance, exclure le membre au lieu de seulement prévenir le staff |
+| `membres-actuels` | oui / non | Donner le rôle vérifié aux membres déjà présents (recommandé à la 1re activation) |
+| `message` | texte, 1500 caractères max. | Texte du message (\n pour un retour à la ligne) |
+
+#### /security-admin verification-disable
+
+Désactive la vérification et retire son message.
+
+`/security-admin verification-disable`
 
 ## 💡 Suggestions *(à activer)*
 

@@ -53,6 +53,8 @@ const OPEN_COMPONENTS = [
   'polls:vote',
   'polls:close',
   'events:rsvp',
+  // Bouton de vérification : destiné à tous les nouveaux membres.
+  'security:verify',
 ];
 
 const NAME_PATTERN = /^[\p{Ll}\p{N}_-]{1,32}$/u;

@@ -4,6 +4,8 @@ import { scheduler } from '../../core/scheduler';
 import type { BotModule } from '../../types';
 import { processSecurityLevels } from './services/antiraid.service';
 import { releaseExpiredQuarantines } from './services/quarantine.service';
+import { processExpiredVerifications } from './services/verification.service';
+import { pruneVerifications } from '../../core/database/repositories/verification.repository';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Durée de conservation des incidents de sécurité. */
@@ -18,6 +20,11 @@ const securityModule: BotModule = {
   // Aucune protection ne s'applique sans décision d'un administrateur : `/module enable`.
   defaultEnabled: false,
   init() {
+    scheduler.register({
+      name: 'security:verification',
+      intervalSeconds: 60,
+      run: ({ client }) => processExpiredVerifications(client),
+    });
     scheduler.register({
       name: 'security:raid',
       intervalSeconds: 30,
@@ -36,6 +43,9 @@ const securityModule: BotModule = {
           new Date(Date.now() - INCIDENT_RETENTION_DAYS * DAY_MS),
         );
         if (removed > 0) logger.info({ removed }, 'Anciens incidents de sécurité supprimés');
+        // Vérifications terminées (validées ou arrivées à échéance) conservées 30 jours.
+        const verifications = await pruneVerifications(new Date(Date.now() - 30 * DAY_MS));
+        if (verifications > 0) logger.info({ verifications }, 'Anciennes vérifications supprimées');
       },
     });
   },

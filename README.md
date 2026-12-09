@@ -61,7 +61,7 @@ Documentation complémentaire :
 | 📅 Événements *(à activer)* | `/event list` `/event-admin create\|edit\|delete` `/reminder create\|list\|delete` |
 | 🎮 Gaming *(à activer)* | `/gaming free\|sources` `/gaming-admin setup\|config\|filters\|mention\|test\|pause\|resume` |
 | 📡 Flux RSS *(à activer)* | `/rss add\|remove\|list\|info\|test\|pause\|resume\|refresh\|edit\|filters` `/rss config view\|category-add\|category-edit\|category-remove` |
-| 🔒 Sécurité *(à activer)* | `/security status\|incidents\|incident\|raid-start\|raid-end` `/security-admin config\|alerts\|exempt-add\|exempt-remove\|test-alert\|quarantine-setup\|antiraid\|raid-channel-add\|raid-channel-remove\|new-accounts` `/quarantine add\|remove\|list\|info` |
+| 🔒 Sécurité *(à activer)* | `/security status\|incidents\|incident\|raid-start\|raid-end\|verifications` `/security-admin config\|alerts\|exempt-add\|exempt-remove\|test-alert\|quarantine-setup\|antiraid\|raid-channel-add\|raid-channel-remove\|new-accounts\|verification-setup\|verification-disable` `/quarantine add\|remove\|list\|info` |
 
 Les modules marqués *(à activer)* sont inactifs sur un serveur tant qu'un administrateur n'a pas
 lancé `/module enable`.
@@ -981,6 +981,32 @@ traitement des nouveaux arrivants selon le risque de leur compte :
 On choisit à partir de quel risque le staff est alerté et à partir duquel le membre est mis en
 quarantaine (« jamais » par défaut pour les deux). Un compte récent n'est **jamais** banni
 automatiquement : l'âge d'un compte est un indice, pas une preuve.
+
+**Vérification des membres.** Un message avec le bouton « Vérifier mon compte » permet aux
+nouveaux membres de se valider eux-mêmes.
+
+1. Préparez les salons : retirez à @everyone l'accès aux salons et donnez-le au rôle vérifié, en
+   laissant visible le salon du message de vérification.
+2. `/security-admin verification-setup salon:… role-verifie:… [role-non-verifie] [delai] [exclure] [membres-actuels] [message]`
+   publie le message et active la vérification. À la première activation, `membres-actuels:True`
+   donne le rôle vérifié à tous les membres déjà présents (après confirmation), pour ne pas les
+   enfermer dehors.
+3. À chaque arrivée, la vérification du membre est ouverte et il reçoit le rôle « non vérifié »
+   s'il est configuré. Un clic sur le bouton lui donne le rôle vérifié et retire l'autre.
+4. Avec un `delai` (en minutes, 30 jours au plus), un membre non vérifié à l'échéance est soit
+   **signalé au staff**, soit **exclu** avec `exclure:True` (il peut revenir et se vérifier). Un
+   membre à qui le staff a donné le rôle entre-temps est considéré comme vérifié. Les échéances
+   passées pendant un arrêt du bot sont traitées au redémarrage, une seule fois.
+5. `/security verifications [statut]` (modérateurs) sert de journal : membres en attente, validés,
+   arrivés à échéance ou exclus ; il est conservé 30 jours. `/security-admin verification-disable`
+   retire le message et désactive la vérification (les rôles donnés sont conservés).
+
+Si le module Bienvenue donne un rôle automatique à l'arrivée, la mise en place le signale : ce rôle
+ne doit pas ouvrir l'accès aux salons, sinon la vérification serait contournée. La vérification
+passe avant l'anti-raid : si un arrivant est mis en quarantaine, son rôle « non vérifié » est mis
+de côté avec les autres et lui est rendu à la levée. La méthode de vérification est isolée
+(`VerificationMethod` dans `services/verification.service.ts`) pour pouvoir ajouter plus tard un
+CAPTCHA ou une vérification externe.
 
 ## Ajouter une commande
 

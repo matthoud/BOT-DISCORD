@@ -1353,6 +1353,51 @@ Désactive la vérification et retire son message.
 
 `/security-admin verification-disable`
 
+#### /security-admin rule
+
+Active et règle une protection : anti-spam, anti-lien, anti-mentions.
+
+`/security-admin rule regle [actif] [action] [seuil] [fenetre] [duree] [role-exempte] [salon-ignore]`
+
+| Option | Type | Description |
+|---|---|---|
+| `regle` | texte, obligatoire | Règle — choix : Phishing (imitation de sites connus), Domaines interdits, Invitations Discord, Mentions abusives, Messages trop rapides, Messages identiques répétés, Spam de liens, Spam d’emojis, Flood |
+| `actif` | oui / non | Activer la règle |
+| `action` | texte | Réaction (supprimer le message par défaut) — choix : Observer (incident seulement), Supprimer le message, Supprimer et avertir, Supprimer et exclure temporairement, Supprimer et mettre en quarantaine |
+| `seuil` | nombre entier, min. 1, max. 1000 | Seuil de déclenchement |
+| `fenetre` | nombre entier, min. 1, max. 3600 | Fenêtre d’observation, en secondes |
+| `duree` | nombre entier, min. 1, max. 40320 | Durée de l’exclusion temporaire ou de la quarantaine, en minutes |
+| `role-exempte` | rôle | Ajoute ou retire un rôle exempté de cette règle |
+| `salon-ignore` | salon | Ajoute ou retire un salon ignoré par cette règle |
+
+#### /security-admin rules
+
+Affiche les règles anti-spam, anti-lien et anti-mentions.
+
+`/security-admin rules`
+
+#### /security-admin whitelist
+
+Domaines toujours autorisés par les règles de liens.
+
+`/security-admin whitelist action [domaine]`
+
+| Option | Type | Description |
+|---|---|---|
+| `action` | texte, obligatoire | Action — choix : Ajouter, Retirer, Afficher |
+| `domaine` | texte, 253 caractères max. | Domaine, par exemple exemple.fr |
+
+#### /security-admin blacklist
+
+Domaines interdits (sous-domaines compris).
+
+`/security-admin blacklist action [domaine]`
+
+| Option | Type | Description |
+|---|---|---|
+| `action` | texte, obligatoire | Action — choix : Ajouter, Retirer, Afficher |
+| `domaine` | texte, 253 caractères max. | Domaine, par exemple exemple.fr |
+
 ## 💡 Suggestions *(à activer)*
 
 Suggestions des membres, votes par boutons et décisions du staff.

@@ -1,4 +1,5 @@
 import { Events } from 'discord.js';
+import { wasRemovedByGuard } from '../../../../core/messages/guards';
 import { Colors } from '../../../../core/ui/embeds';
 import { defineEvent } from '../../../../types';
 import { logEmbed, sendLog } from '../../services/log.service';
@@ -6,6 +7,8 @@ import { logEmbed, sendLog } from '../../services/log.service';
 export default defineEvent({
   name: Events.MessageBulkDelete,
   async execute(messages, channel) {
+    // Suppression faite par une protection automatique : l'incident de sécurité en garde la trace.
+    if (messages.size > 0 && messages.every((message) => wasRemovedByGuard(message.id))) return;
     const authors = new Set(
       messages.filter((message) => message.author).map((message) => `${message.author}`),
     );

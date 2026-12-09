@@ -1,5 +1,8 @@
 import { Prisma } from '@prisma/client';
 import type {
+  SecurityRule,
+  SecurityRuleType,
+  RuleAction,
   RaidChannelSnapshot,
   IncidentSeverity,
   IncidentStatus,
@@ -47,7 +50,13 @@ export async function updateSecurityConfig(
 /** Ajoute ou retire un identifiant d'une liste d'exemptions, sans écraser une modification simultanée. */
 export async function toggleListEntry(
   guildId: string,
-  field: 'exemptUserIds' | 'exemptRoleIds' | 'ignoredChannelIds' | 'raidProtectedChannelIds',
+  field:
+    | 'exemptUserIds'
+    | 'exemptRoleIds'
+    | 'ignoredChannelIds'
+    | 'raidProtectedChannelIds'
+    | 'allowedDomains'
+    | 'blockedDomains',
   id: string,
   add: boolean,
   max: number,
@@ -352,4 +361,67 @@ export async function listRaidSnapshots(guildId: string): Promise<RaidChannelSna
 
 export async function deleteRaidSnapshot(id: number): Promise<void> {
   await prisma.raidChannelSnapshot.deleteMany({ where: { id } });
+}
+
+/* ------------------------------------------------------- Règles de protection */
+
+/** Règles examinées à chaque message : gardées une minute en mémoire, rafraîchies à chaque modification. */
+const rulesCache = new TtlCache<string, SecurityRule[]>(60_000);
+
+export async function listSecurityRules(guildId: string): Promise<SecurityRule[]> {
+  return rulesCache.getOrLoad(guildId, () =>
+    prisma.securityRule.findMany({ where: { guildId }, orderBy: { type: 'asc' } }),
+  );
+}
+
+export interface SecurityRuleUpdate {
+  enabled?: boolean;
+  action?: RuleAction;
+  threshold?: number | null;
+  windowSeconds?: number | null;
+  timeoutSeconds?: number;
+}
+
+export async function saveSecurityRule(
+  guildId: string,
+  type: SecurityRuleType,
+  data: SecurityRuleUpdate,
+): Promise<SecurityRule> {
+  await ensureGuild(guildId);
+  const rule = await prisma.securityRule.upsert({
+    where: { guildId_type: { guildId, type } },
+    create: { guildId, type, ...data },
+    update: data,
+  });
+  rulesCache.delete(guildId);
+  return rule;
+}
+
+/** Ajoute ou retire un rôle exempté ou un salon ignoré propre à une règle. */
+export async function toggleRuleListEntry(
+  guildId: string,
+  type: SecurityRuleType,
+  field: 'exemptRoleIds' | 'ignoredChannelIds',
+  id: string,
+  add: boolean,
+  max: number,
+): Promise<SecurityRule> {
+  await ensureGuild(guildId);
+  const rule = await prisma.$transaction(async (tx) => {
+    await tx.securityRule.createMany({
+      data: [{ guildId, type, enabled: false }],
+      skipDuplicates: true,
+    });
+    await tx.$queryRaw`SELECT "id" FROM "SecurityRule" WHERE "guildId" = ${guildId} AND "type" = ${type}::"SecurityRuleType" FOR UPDATE`;
+    const current = await tx.securityRule.findUniqueOrThrow({
+      where: { guildId_type: { guildId, type } },
+    });
+    const list = current[field];
+    if (add && !list.includes(id) && list.length >= max)
+      throw new BotError(`Cette liste est limitée à ${max} éléments.`);
+    const next = add ? [...new Set([...list, id])] : list.filter((entry) => entry !== id);
+    return tx.securityRule.update({ where: { id: current.id }, data: { [field]: next } });
+  });
+  rulesCache.delete(guildId);
+  return rule;
 }

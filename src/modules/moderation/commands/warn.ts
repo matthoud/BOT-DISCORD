@@ -1,15 +1,10 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
-import {
-  countActiveWarnings,
-  createWarning,
-} from '../../../core/database/repositories/moderation.repository';
 import { BotError } from '../../../core/errors/BotError';
 import { assertCanActOn } from '../../../core/permissions/hierarchy';
 import type { Command } from '../../../types';
 import { getBotMember, requireMember } from '../../../utils/interaction';
-import { applyAutomaticSanction } from '../services/autosanction.service';
 import { buildContext, reasonOption, replyWithCase } from '../services/command.helpers';
-import { notifyTarget, recordCase } from '../services/moderation.service';
+import { warnMember } from '../services/moderation.service';
 
 const command: Command = {
   data: new SlashCommandBuilder()
@@ -31,19 +26,8 @@ const command: Command = {
     await interaction.deferReply();
     const context = buildContext(interaction, member.user);
 
-    const moderationCase = await recordCase(context, 'WARN');
-    await createWarning({
-      guildId: interaction.guildId,
-      userId: member.id,
-      moderatorId: interaction.user.id,
-      reason: context.reason,
-      caseId: moderationCase.id,
-    });
-    const notified = await notifyTarget(context, 'WARN');
-
-    const total = await countActiveWarnings(interaction.guildId, member.id);
+    const { moderationCase, notified, total, sanction } = await warnMember(context, member);
     const notes = [`Ce membre a maintenant **${total}** avertissement(s) actif(s).`];
-    const sanction = await applyAutomaticSanction(interaction.guild, member);
     if (sanction) notes.push(sanction);
 
     await replyWithCase(interaction, { moderationCase, notified }, { notes });

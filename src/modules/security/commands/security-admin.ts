@@ -19,6 +19,13 @@ import { assertMemberCanAccess } from '../../../utils/interaction';
 import { buildIncidentEmbed, resolveAlertChannel } from '../services/alerts';
 import { setupQuarantine } from '../services/quarantine.setup';
 import {
+  domainListOptions,
+  handleDomainList,
+  handleRule,
+  handleRules,
+  ruleOptions,
+} from '../services/automod/automod.config';
+import {
   disableVerification,
   setupVerification,
   verificationSetupOptions,
@@ -144,7 +151,15 @@ const command: Command = {
       sub
         .setName('verification-disable')
         .setDescription('Désactive la vérification et retire son message.'),
-    ),
+    )
+    .addSubcommand((sub) => ruleOptions(sub))
+    .addSubcommand((sub) =>
+      sub
+        .setName('rules')
+        .setDescription('Affiche les règles anti-spam, anti-lien et anti-mentions.'),
+    )
+    .addSubcommand((sub) => domainListOptions(sub, true))
+    .addSubcommand((sub) => domainListOptions(sub, false)),
   userPermissions: [PermissionFlagsBits.ManageGuild],
   cooldown: 3,
 
@@ -242,6 +257,10 @@ const command: Command = {
     if (subcommand === 'new-accounts') return handleNewAccounts(interaction);
     if (subcommand === 'verification-setup') return setupVerification(interaction);
     if (subcommand === 'verification-disable') return disableVerification(interaction);
+    if (subcommand === 'rule') return handleRule(interaction);
+    if (subcommand === 'rules') return handleRules(interaction);
+    if (subcommand === 'whitelist') return handleDomainList(interaction, true);
+    if (subcommand === 'blacklist') return handleDomainList(interaction, false);
 
     // Exemptions.
     const add = subcommand === 'exempt-add';

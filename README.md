@@ -61,7 +61,7 @@ Documentation complémentaire :
 | 📅 Événements *(à activer)* | `/event list` `/event-admin create\|edit\|delete` `/reminder create\|list\|delete` |
 | 🎮 Gaming *(à activer)* | `/gaming free\|sources` `/gaming-admin setup\|config\|filters\|mention\|test\|pause\|resume` |
 | 📡 Flux RSS *(à activer)* | `/rss add\|remove\|list\|info\|test\|pause\|resume\|refresh\|edit\|filters` `/rss config view\|category-add\|category-edit\|category-remove` |
-| 🔒 Sécurité *(à activer)* | `/security status\|incidents\|incident\|raid-start\|raid-end\|verifications` `/security-admin config\|alerts\|exempt-add\|exempt-remove\|test-alert\|quarantine-setup\|antiraid\|raid-channel-add\|raid-channel-remove\|new-accounts\|verification-setup\|verification-disable` `/quarantine add\|remove\|list\|info` |
+| 🔒 Sécurité *(à activer)* | `/security status\|incidents\|incident\|raid-start\|raid-end\|verifications` `/security-admin config\|alerts\|exempt-add\|exempt-remove\|test-alert\|quarantine-setup\|antiraid\|raid-channel-add\|raid-channel-remove\|new-accounts\|verification-setup\|verification-disable\|rule\|rules\|whitelist\|blacklist` `/quarantine add\|remove\|list\|info` |
 
 Les modules marqués *(à activer)* sont inactifs sur un serveur tant qu'un administrateur n'a pas
 lancé `/module enable`.
@@ -1007,6 +1007,44 @@ passe avant l'anti-raid : si un arrivant est mis en quarantaine, son rôle « no
 de côté avec les autres et lui est rendu à la levée. La méthode de vérification est isolée
 (`VerificationMethod` dans `services/verification.service.ts`) pour pouvoir ajouter plus tard un
 CAPTCHA ou une vérification externe.
+
+**Anti-spam, anti-lien et anti-mentions.** Neuf règles examinent chaque message. Aucune n'est
+active par défaut ; `/security-admin rule regle:… [actif] [action] [seuil] [fenetre] [duree] [role-exempte] [salon-ignore]`
+en active et en règle une, `/security-admin rules` les résume.
+
+| Règle | Déclenchement par défaut |
+|---|---|
+| Messages trop rapides | 8 messages en 5 s (toute la rafale est supprimée) |
+| Messages identiques répétés | 3 messages identiques en 30 s, y compris dans plusieurs salons |
+| Spam d'emojis | 15 emojis dans un message |
+| Flood | 15 lignes dans un message, ou 50 caractères identiques à la suite |
+| Spam de liens | 4 messages avec lien en 30 s |
+| Invitations Discord | toute invitation vers un autre serveur (celles vers ce serveur restent permises) |
+| Domaines interdits | un domaine de la liste noire, sous-domaines compris |
+| Phishing | un domaine qui imite un site connu : Discord, Steam, PayPal, Epic Games… (« disc0rd-gift.com », « steamcommunlty.com ») |
+| Mentions abusives | 5 mentions dans un message, 10 en 30 s, ou une tentative de @everyone / @here sans autorisation |
+
+| Action | Effet |
+|---|---|
+| Observer | incident et alerte seulement, le message reste |
+| Supprimer *(par défaut)* | message(s) supprimé(s), incident et alerte |
+| Avertir | en plus, avertissement enregistré par le module Modération (`/warnings`, sanctions automatiques de `/sanctions`) |
+| Exclure temporairement | en plus, exclusion de la durée choisie (10 minutes par défaut, 28 jours au plus) |
+| Mettre en quarantaine | en plus, quarantaine de la durée choisie |
+
+Une infraction donne lieu à **une seule** sanction : pendant la minute qui suit, les messages
+suivants du même membre pour la même règle sont seulement supprimés, sans nouvel incident.
+Les administrateurs, le propriétaire, les exemptions générales et celles propres à chaque règle ne
+sont jamais visés. Un message retiré ne rapporte ni XP ni monnaie, et n'est pas consigné une
+seconde fois dans les logs de messages (l'incident suffit). Il faut au bot la permission « Gérer
+les messages » dans les salons concernés ; une suppression impossible est signalée dans l'incident.
+
+**Domaines.** `/security-admin whitelist action:… [domaine]` et `blacklist` gèrent les domaines
+toujours autorisés et les domaines interdits (100 au plus chacun, sous-domaines compris). Un lien
+n'est **jamais** jugé dangereux parce qu'il est inconnu : seuls les domaines interdits et les
+imitations de sites connus sont visés. La liste blanche l'emporte sur tout le reste, pour corriger
+une fausse alerte. La détection des imitations est isolée (`DomainReputationProvider` dans
+`services/automod/domains.ts`), pour pouvoir brancher plus tard un service externe de réputation.
 
 ## Ajouter une commande
 

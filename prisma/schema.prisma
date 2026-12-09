@@ -67,6 +67,7 @@ model GuildConfig {
   raidSnapshots       RaidChannelSnapshot[]
   verificationConfig  VerificationConfig?
   verifications       MemberVerification[]
+  securityRules       SecurityRule[]
 }
 
 /// Préférences propres à un utilisateur (indépendantes des serveurs).
@@ -815,6 +816,10 @@ model SecurityConfig {
   newAccountAlertRisk        AccountRisk?
   /// Risque à partir duquel un compte récent est mis en quarantaine ; vide = jamais.
   newAccountQuarantineRisk   AccountRisk?
+  /// Domaines toujours autorisés (jamais visés par les règles de liens).
+  allowedDomains             String[]         @default([])
+  /// Domaines interdits (sous-domaines compris).
+  blockedDomains             String[]         @default([])
   /// Compteur servant à numéroter les incidents du serveur.
   incidentCounter            Int              @default(0)
   updatedAt                  DateTime         @updatedAt
@@ -953,4 +958,53 @@ model MemberVerification {
   @@unique([guildId, userId])
   @@index([verifiedAt, expiredAt, expiresAt])
   @@index([guildId, joinedAt(sort: Desc)])
+}
+
+/// Règle de protection automatique des messages.
+enum SecurityRuleType {
+  SPAM_RATE
+  SPAM_DUPLICATE
+  SPAM_EMOJI
+  SPAM_FLOOD
+  SPAM_LINKS
+  INVITES
+  LINK_BLACKLIST
+  LINK_PHISHING
+  MASS_MENTION
+}
+
+/// Réaction à une règle enfreinte, de la plus légère à la plus forte.
+enum RuleAction {
+  /// Incident seulement : le message reste.
+  OBSERVE
+  /// Message supprimé, incident et alerte.
+  DELETE
+  /// En plus : avertissement (module Modération).
+  WARN
+  /// En plus : exclusion temporaire.
+  TIMEOUT
+  /// En plus : quarantaine.
+  QUARANTINE
+}
+
+/// Réglage d'une règle de protection sur un serveur. Sans réglage, la règle est inactive.
+model SecurityRule {
+  id                Int              @id @default(autoincrement())
+  guildId           String
+  type              SecurityRuleType
+  enabled           Boolean          @default(true)
+  action            RuleAction       @default(DELETE)
+  /// Seuil propre à la règle ; vide = valeur par défaut.
+  threshold         Int?
+  /// Fenêtre d'observation en secondes ; vide = valeur par défaut.
+  windowSeconds     Int?
+  /// Durée de l'exclusion temporaire (action TIMEOUT).
+  timeoutSeconds    Int              @default(600)
+  exemptRoleIds     String[]         @default([])
+  ignoredChannelIds String[]         @default([])
+  updatedAt         DateTime         @updatedAt
+
+  guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+
+  @@unique([guildId, type])
 }

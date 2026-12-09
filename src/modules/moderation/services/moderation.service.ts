@@ -2,7 +2,9 @@ import type { CaseType, ModerationCase } from '@prisma/client';
 import type { Guild, GuildMember, User } from 'discord.js';
 import { getGuildConfig } from '../../../core/database/repositories/guild.repository';
 import {
+  countActiveWarnings,
   createCase,
+  createWarning,
   resolvePendingBans,
 } from '../../../core/database/repositories/moderation.repository';
 import { acceptsDirectMessages } from '../../../core/database/repositories/user.repository';
@@ -168,4 +170,32 @@ export async function removeTimeout(
   await member.timeout(null, auditReason(context.moderator.tag, context.reason));
   const moderationCase = await recordCase(context, 'UNTIMEOUT');
   return { moderationCase, notified: false };
+}
+
+export interface WarnResult extends ActionResult {
+  /** Avertissements actifs après celui-ci. */
+  total: number;
+  /** Sanction automatique déclenchée par le nombre d'avertissements, si une règle s'applique. */
+  sanction: string | null;
+}
+
+/**
+ * Avertit un membre : cas de modération, avertissement enregistré, message privé, puis sanction
+ * automatique si le nombre d'avertissements atteint une règle (`/sanctions`).
+ */
+export async function warnMember(context: ActionContext, member: GuildMember): Promise<WarnResult> {
+  const moderationCase = await recordCase(context, 'WARN');
+  await createWarning({
+    guildId: context.guild.id,
+    userId: member.id,
+    moderatorId: context.moderator.id,
+    reason: context.reason,
+    caseId: moderationCase.id,
+  });
+  const notified = await notifyTarget(context, 'WARN');
+  const total = await countActiveWarnings(context.guild.id, member.id);
+  // Import différé : le service de sanctions automatiques dépend lui-même de ce fichier.
+  const { applyAutomaticSanction } = await import('./autosanction.service');
+  const sanction = await applyAutomaticSanction(context.guild, member);
+  return { moderationCase, notified, total, sanction };
 }

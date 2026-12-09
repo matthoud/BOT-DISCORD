@@ -63,3 +63,18 @@ export function resetMessageGuards(): void {
   guards.clear();
   verdicts.clear();
 }
+
+/** Messages supprimés par une protection : l'incident les décrit déjà, les logs n'ont pas à les répéter. */
+const removedByGuard = new Map<string, number>();
+
+export function markRemovedByGuard(messageIds: Iterable<string>): void {
+  const now = Date.now();
+  if (removedByGuard.size >= SWEEP_THRESHOLD) {
+    for (const [id, at] of removedByGuard) if (now - at > VERDICT_TTL_MS) removedByGuard.delete(id);
+  }
+  for (const id of messageIds) removedByGuard.set(id, now);
+}
+
+export function wasRemovedByGuard(messageId: string): boolean {
+  return removedByGuard.has(messageId);
+}

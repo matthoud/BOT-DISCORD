@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { ModerationCase } from '@prisma/client';
-import type { EmbedBuilder, Guild } from 'discord.js';
+import type { EmbedBuilder, Guild, GuildMember } from 'discord.js';
 import { logger } from '../logger';
 
 /**
@@ -11,6 +11,11 @@ import { logger } from '../logger';
 export interface AppEvents {
   /** Un cas de modération vient d'être enregistré. `embed` en est la présentation prête à publier. */
   moderationCase: [payload: { guild: Guild; moderationCase: ModerationCase; embed: EmbedBuilder }];
+  /**
+   * Une protection automatique demande un avertissement. Le module de modération, s'il est actif,
+   * l'enregistre comme un `/warn` (historique, message privé, sanctions automatiques).
+   */
+  automaticWarning: [payload: { member: GuildMember; reason: string }];
 }
 
 class AppEventBus {
@@ -23,7 +28,9 @@ class AppEventBus {
     this.emitter.on(event, (...args: unknown[]) => {
       Promise.resolve()
         .then(() => listener(...(args as AppEvents[K])))
-        .catch((error) => logger.error({ err: error, event }, "Erreur dans un écouteur d'événement interne"));
+        .catch((error) =>
+          logger.error({ err: error, event }, "Erreur dans un écouteur d'événement interne"),
+        );
     });
   }
 

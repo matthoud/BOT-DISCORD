@@ -8,6 +8,7 @@ import type {
   IncidentStatus,
   IncidentType,
   QuarantineRecord,
+  SecurityBannedTerm,
   SecurityConfig,
   SecurityIncident,
 } from '@prisma/client';
@@ -56,7 +57,8 @@ export async function toggleListEntry(
     | 'ignoredChannelIds'
     | 'raidProtectedChannelIds'
     | 'allowedDomains'
-    | 'blockedDomains',
+    | 'blockedDomains'
+    | 'blockedExtensions',
   id: string,
   add: boolean,
   max: number,
@@ -424,4 +426,50 @@ export async function toggleRuleListEntry(
   });
   rulesCache.delete(guildId);
   return rule;
+}
+
+/* ------------------------------------------------------------ Mots interdits */
+
+/** Termes examinés à chaque message : gardés une minute en mémoire, rafraîchis à chaque modification. */
+const termsCache = new TtlCache<string, SecurityBannedTerm[]>(60_000);
+
+export async function listBannedTerms(guildId: string): Promise<SecurityBannedTerm[]> {
+  return termsCache.getOrLoad(guildId, () =>
+    prisma.securityBannedTerm.findMany({ where: { guildId }, orderBy: { term: 'asc' } }),
+  );
+}
+
+/**
+ * Ajoute un terme (ou change son mode s'il existe déjà). Retourne `false` si la limite est atteinte.
+ * Le verrou sur la configuration sérialise les ajouts simultanés : la limite ne peut pas être dépassée.
+ */
+export async function addBannedTerm(
+  guildId: string,
+  term: string,
+  partial: boolean,
+  createdById: string,
+  max: number,
+): Promise<boolean> {
+  await getSecurityConfig(guildId);
+  const added = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "guildId" FROM "SecurityConfig" WHERE "guildId" = ${guildId} FOR UPDATE`;
+    const existing = await tx.securityBannedTerm.findUnique({
+      where: { guildId_term: { guildId, term } },
+    });
+    if (existing) {
+      await tx.securityBannedTerm.update({ where: { id: existing.id }, data: { partial } });
+      return true;
+    }
+    if ((await tx.securityBannedTerm.count({ where: { guildId } })) >= max) return false;
+    await tx.securityBannedTerm.create({ data: { guildId, term, partial, createdById } });
+    return true;
+  });
+  termsCache.delete(guildId);
+  return added;
+}
+
+export async function removeBannedTerm(guildId: string, term: string): Promise<boolean> {
+  const { count } = await prisma.securityBannedTerm.deleteMany({ where: { guildId, term } });
+  termsCache.delete(guildId);
+  return count > 0;
 }

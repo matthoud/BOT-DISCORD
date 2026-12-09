@@ -61,7 +61,7 @@ Documentation complémentaire :
 | 📅 Événements *(à activer)* | `/event list` `/event-admin create\|edit\|delete` `/reminder create\|list\|delete` |
 | 🎮 Gaming *(à activer)* | `/gaming free\|sources` `/gaming-admin setup\|config\|filters\|mention\|test\|pause\|resume` |
 | 📡 Flux RSS *(à activer)* | `/rss add\|remove\|list\|info\|test\|pause\|resume\|refresh\|edit\|filters` `/rss config view\|category-add\|category-edit\|category-remove` |
-| 🔒 Sécurité *(à activer)* | `/security status\|incidents\|incident\|raid-start\|raid-end\|verifications` `/security-admin config\|alerts\|exempt-add\|exempt-remove\|test-alert\|quarantine-setup\|antiraid\|raid-channel-add\|raid-channel-remove\|new-accounts\|verification-setup\|verification-disable\|rule\|rules\|whitelist\|blacklist` `/quarantine add\|remove\|list\|info` |
+| 🔒 Sécurité *(à activer)* | `/security status\|incidents\|incident\|raid-start\|raid-end\|verifications` `/security-admin config\|alerts\|exempt-add\|exempt-remove\|test-alert\|quarantine-setup\|antiraid\|raid-channel-add\|raid-channel-remove\|new-accounts\|verification-setup\|verification-disable\|rule\|rules\|whitelist\|blacklist\|words\|extensions` `/quarantine add\|remove\|list\|info` |
 
 Les modules marqués *(à activer)* sont inactifs sur un serveur tant qu'un administrateur n'a pas
 lancé `/module enable`.
@@ -1008,7 +1008,7 @@ de côté avec les autres et lui est rendu à la levée. La méthode de vérific
 (`VerificationMethod` dans `services/verification.service.ts`) pour pouvoir ajouter plus tard un
 CAPTCHA ou une vérification externe.
 
-**Anti-spam, anti-lien et anti-mentions.** Neuf règles examinent chaque message. Aucune n'est
+**Anti-spam, anti-lien, anti-mentions, mots et fichiers interdits.** Onze règles examinent chaque message. Aucune n'est
 active par défaut ; `/security-admin rule regle:… [actif] [action] [seuil] [fenetre] [duree] [role-exempte] [salon-ignore]`
 en active et en règle une, `/security-admin rules` les résume.
 
@@ -1023,6 +1023,8 @@ en active et en règle une, `/security-admin rules` les résume.
 | Domaines interdits | un domaine de la liste noire, sous-domaines compris |
 | Phishing | un domaine qui imite un site connu : Discord, Steam, PayPal, Epic Games… (« disc0rd-gift.com », « steamcommunlty.com ») |
 | Mentions abusives | 5 mentions dans un message, 10 en 30 s, ou une tentative de @everyone / @here sans autorisation |
+| Mots interdits | un mot ou une expression de la liste du serveur, même déguisé |
+| Fichiers interdits | un fichier joint dont l'extension est interdite (`.exe`, `.scr`, `.bat`, `.msi`…) |
 
 | Action | Effet |
 |---|---|
@@ -1045,6 +1047,23 @@ n'est **jamais** jugé dangereux parce qu'il est inconnu : seuls les domaines in
 imitations de sites connus sont visés. La liste blanche l'emporte sur tout le reste, pour corriger
 une fausse alerte. La détection des imitations est isolée (`DomainReputationProvider` dans
 `services/automod/domains.ts`), pour pouvoir brancher plus tard un service externe de réputation.
+
+**Mots interdits.** `/security-admin words action:… [terme] [partiel]` gère la liste (200 mots ou
+expressions au plus). Majuscules et accents sont ignorés. La recherche se fait **par mots entiers** :
+interdire « con » ne bloque pas « conseil ». Un terme `partiel` est cherché aussi à l'intérieur des
+mots (3 lettres au moins). Les déguisements sont reconnus — chiffres et symboles à la place des
+lettres (`c0nn4rd`), lettres séparées (`c.o.n.n.a.r.d`), lettres répétées (`connnnard`) — et un
+message attrapé seulement de cette façon est enregistré comme « Contournement des règles ».
+
+**Fichiers interdits.** `/security-admin extensions action:… [extension]` gère les extensions
+interdites (50 au plus) ; l'action « Rétablir » remet la liste par défaut : `exe`, `scr`, `bat`,
+`cmd`, `com`, `msi`, `vbs`, `jar`, `ps1`, `pif`, `hta`, `lnk`, `reg`. Seule la dernière extension
+compte : `photo.jpg.exe` est un `.exe`.
+
+**Messages modifiés.** Un message modifié est revérifié par les règles qui portent sur son contenu
+(mots interdits, liens, invitations, mentions, emojis, flood) : publier un texte anodin puis le
+modifier ne contourne pas les protections. Une modification ne compte pas comme un nouveau message
+pour l'anti-spam.
 
 ## Ajouter une commande
 

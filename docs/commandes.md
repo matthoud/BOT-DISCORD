@@ -1355,13 +1355,13 @@ Désactive la vérification et retire son message.
 
 #### /security-admin rule
 
-Active et règle une protection : anti-spam, anti-lien, anti-mentions.
+Active et règle une protection : spam, liens, mentions, mots, fichiers.
 
 `/security-admin rule regle [actif] [action] [seuil] [fenetre] [duree] [role-exempte] [salon-ignore]`
 
 | Option | Type | Description |
 |---|---|---|
-| `regle` | texte, obligatoire | Règle — choix : Phishing (imitation de sites connus), Domaines interdits, Invitations Discord, Mentions abusives, Messages trop rapides, Messages identiques répétés, Spam de liens, Spam d’emojis, Flood |
+| `regle` | texte, obligatoire | Règle — choix : Phishing (imitation de sites connus), Fichiers interdits, Domaines interdits, Invitations Discord, Mots interdits, Mentions abusives, Messages trop rapides, Messages identiques répétés, Spam de liens, Spam d’emojis, Flood |
 | `actif` | oui / non | Activer la règle |
 | `action` | texte | Réaction (supprimer le message par défaut) — choix : Observer (incident seulement), Supprimer le message, Supprimer et avertir, Supprimer et exclure temporairement, Supprimer et mettre en quarantaine |
 | `seuil` | nombre entier, min. 1, max. 1000 | Seuil de déclenchement |
@@ -1397,6 +1397,29 @@ Domaines interdits (sous-domaines compris).
 |---|---|---|
 | `action` | texte, obligatoire | Action — choix : Ajouter, Retirer, Afficher |
 | `domaine` | texte, 253 caractères max. | Domaine, par exemple exemple.fr |
+
+#### /security-admin words
+
+Mots et expressions interdits (règle « Mots interdits »).
+
+`/security-admin words action [terme] [partiel]`
+
+| Option | Type | Description |
+|---|---|---|
+| `action` | texte, obligatoire | Action — choix : Ajouter, Retirer, Afficher |
+| `terme` | texte, 100 caractères max. | Mot ou expression (accents et majuscules ignorés) |
+| `partiel` | oui / non | Chercher aussi à l’intérieur des mots (non par défaut : mots entiers) |
+
+#### /security-admin extensions
+
+Extensions de fichiers interdites (règle « Fichiers interdits »).
+
+`/security-admin extensions action [extension]`
+
+| Option | Type | Description |
+|---|---|---|
+| `action` | texte, obligatoire | Action — choix : Ajouter, Retirer, Afficher, Rétablir la liste par défaut |
+| `extension` | texte, 12 caractères max. | Extension, par exemple exe |
 
 ## 💡 Suggestions *(à activer)*
 

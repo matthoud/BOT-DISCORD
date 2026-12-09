@@ -68,6 +68,7 @@ model GuildConfig {
   verificationConfig  VerificationConfig?
   verifications       MemberVerification[]
   securityRules       SecurityRule[]
+  bannedTerms         SecurityBannedTerm[]
 }
 
 /// Préférences propres à un utilisateur (indépendantes des serveurs).
@@ -763,6 +764,7 @@ enum IncidentType {
   QUARANTINE
   AUTO_SANCTION
   SUSPICIOUS
+  BANNED_CONTENT
   OTHER
 }
 
@@ -820,6 +822,8 @@ model SecurityConfig {
   allowedDomains             String[]         @default([])
   /// Domaines interdits (sous-domaines compris).
   blockedDomains             String[]         @default([])
+  /// Extensions de fichiers interdites (règle « Fichiers interdits »), sans le point.
+  blockedExtensions          String[]         @default(["exe", "scr", "bat", "cmd", "com", "msi", "vbs", "jar", "ps1", "pif", "hta", "lnk", "reg"])
   /// Compteur servant à numéroter les incidents du serveur.
   incidentCounter            Int              @default(0)
   updatedAt                  DateTime         @updatedAt
@@ -971,6 +975,8 @@ enum SecurityRuleType {
   LINK_BLACKLIST
   LINK_PHISHING
   MASS_MENTION
+  BANNED_WORDS
+  FORBIDDEN_FILES
 }
 
 /// Réaction à une règle enfreinte, de la plus légère à la plus forte.
@@ -1007,4 +1013,20 @@ model SecurityRule {
   guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
 
   @@unique([guildId, type])
+}
+
+/// Mot ou expression interdit sur un serveur (règle « Mots interdits »).
+model SecurityBannedTerm {
+  id          Int      @id @default(autoincrement())
+  guildId     String
+  /// Terme normalisé : minuscules, sans accents, espaces simples.
+  term        String
+  /// Vrai : le terme est cherché aussi à l'intérieur des mots ; faux : mot ou expression entière.
+  partial     Boolean  @default(false)
+  createdById String
+  createdAt   DateTime @default(now())
+
+  guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+
+  @@unique([guildId, term])
 }

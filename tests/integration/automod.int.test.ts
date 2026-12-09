@@ -6,6 +6,7 @@ import * as repo from '../../src/core/database/repositories/security.repository'
 import { appEvents } from '../../src/core/events/bus';
 import { wasRemovedByGuard } from '../../src/core/messages/guards';
 import {
+  automodEditGuard,
   automodGuard,
   resetAutomodState,
 } from '../../src/modules/security/services/automod/automod.service';
@@ -51,9 +52,9 @@ function world(guildId: string) {
       },
     }) as unknown as GuildMember;
   let counter = 0;
-  const message = (author: GuildMember, content: string, mentions = 0) =>
+  const message = (author: GuildMember, content: string, mentions = 0, files: string[] = []) =>
     ({
-      id: `msg${++counter}`,
+      id: `${guildId}-msg${++counter}`,
       guildId,
       channelId: 'general',
       guild,
@@ -63,6 +64,7 @@ function world(guildId: string) {
       content,
       webhookId: null,
       mentions: { users: { size: mentions }, roles: { size: 0 } },
+      attachments: new Map(files.map((name, index) => [`f${index}`, { name }])),
       client: { fetchInvite: async () => ({ guild: { id: 'ailleurs' } }) },
     }) as unknown as Message<true>;
   return { member, message, deleted, timeouts };
@@ -172,5 +174,75 @@ describe('anti-spam, anti-lien et anti-mentions', () => {
     await moduleRepo.setModuleEnabled(G, 'security', false);
     expect(await automodGuard(w.message(w.member('u10'), 'discord.gg/pub', 9))).toBe(false);
     await moduleRepo.setModuleEnabled(G, 'security', true);
+  });
+});
+
+describe('mots et fichiers interdits', () => {
+  const G2 = '920000000000000002';
+  const w = world(G2);
+
+  beforeAll(async () => {
+    await moduleRepo.setModuleEnabled(G2, 'security', true);
+    await repo.saveSecurityRule(G2, 'BANNED_WORDS', { enabled: true });
+  });
+
+  it('gère la liste : doublon mis à jour, limite respectée même en parallèle', async () => {
+    expect(await repo.addBannedTerm(G2, 'connard', false, 'staff', 3)).toBe(true);
+    expect(await repo.addBannedTerm(G2, 'connard', true, 'staff', 3)).toBe(true);
+    const results = await Promise.all(
+      ['a1', 'a2', 'a3', 'a4'].map((term) => repo.addBannedTerm(G2, term, false, 'staff', 3)),
+    );
+    expect(results.filter(Boolean)).toHaveLength(2);
+    const terms = await repo.listBannedTerms(G2);
+    expect(terms).toHaveLength(3);
+    expect(terms.find((entry) => entry.term === 'connard')?.partial).toBe(true);
+    for (const entry of terms)
+      if (entry.term !== 'connard') await repo.removeBannedTerm(G2, entry.term);
+    expect(await repo.removeBannedTerm(G2, 'inconnu')).toBe(false);
+    await repo.addBannedTerm(G2, 'connard', false, 'staff', 3);
+    expect(await repo.listBannedTerms(G2)).toEqual([
+      expect.objectContaining({ term: 'connard', partial: false }),
+    ]);
+  });
+
+  it('supprime un mot interdit, mais pas un mot plus long qui le contient', async () => {
+    await repo.addBannedTerm(G2, 'con', false, 'staff', 10);
+    expect(await automodGuard(w.message(w.member('v1'), 'Un bon conseil'))).toBe(false);
+    expect(await automodGuard(w.message(w.member('v1'), 'Quel CONNARD'))).toBe(true);
+    const [incident] = await repo.listIncidents(G2, {}, 0, 1);
+    expect([incident?.type, incident?.userId]).toEqual(['BANNED_CONTENT', 'v1']);
+    expect(incident?.rule).toContain('mot interdit « connard »');
+  });
+
+  it('signale un déguisement comme tentative de contournement', async () => {
+    expect(await automodGuard(w.message(w.member('v2'), 'c.0.n.n.4.r.d'))).toBe(true);
+    const [incident] = await repo.listIncidents(G2, {}, 0, 1);
+    expect([incident?.type, incident?.userId]).toEqual(['RULE_EVASION', 'v2']);
+  });
+
+  it('revérifie un message modifié, sans le compter comme un nouveau message', async () => {
+    await repo.saveSecurityRule(G2, 'SPAM_RATE', { enabled: true, threshold: 1, windowSeconds: 5 });
+    const author = w.member('v3');
+    // Une modification ne déclenche pas l'anti-spam, même avec un seuil d'un message.
+    expect(await automodEditGuard(w.message(author, 'bonjour'))).toBe(false);
+    const edited = w.message(author, 'bonjour connard');
+    expect(await automodEditGuard(edited)).toBe(true);
+    expect(w.deleted).toContain(edited.id);
+    const [incident] = await repo.listIncidents(G2, {}, 0, 1);
+    expect(incident?.rule).toContain('(message modifié)');
+    await repo.saveSecurityRule(G2, 'SPAM_RATE', { enabled: false });
+  });
+
+  it('bloque les fichiers dont l’extension est interdite (liste par défaut, puis modifiée)', async () => {
+    await repo.saveSecurityRule(G2, 'FORBIDDEN_FILES', { enabled: true });
+    expect((await repo.getSecurityConfig(G2)).blockedExtensions).toContain('exe');
+    expect(await automodGuard(w.message(w.member('v4'), '', 0, ['photo.png']))).toBe(false);
+    expect(await automodGuard(w.message(w.member('v4'), 'tiens', 0, ['jeu.jpg.exe']))).toBe(true);
+    const [incident] = await repo.listIncidents(G2, {}, 0, 1);
+    expect([incident?.type, incident?.severity]).toEqual(['BANNED_CONTENT', 'IMPORTANT']);
+
+    await repo.toggleListEntry(G2, 'blockedExtensions', 'exe', false, 50);
+    resetAutomodState();
+    expect(await automodGuard(w.message(w.member('v5'), '', 0, ['jeu.exe']))).toBe(false);
   });
 });

@@ -2,6 +2,7 @@ import { escapeMarkdown, PermissionFlagsBits, type GuildMember, type Message } f
 import type { RuleAction, SecurityConfig, SecurityRule, SecurityRuleType } from '@prisma/client';
 import {
   getSecurityConfig,
+  listBannedTerms,
   listSecurityRules,
 } from '../../../../core/database/repositories/security.repository';
 import { isModuleEnabled } from '../../../../core/database/repositories/module.repository';
@@ -28,6 +29,7 @@ import {
   mentionsEveryone,
   normalizeContent,
 } from './text';
+import { prepareText, type PreparedText } from './words';
 
 /** Historique conservé par membre : de quoi couvrir la plus longue fenêtre utile. */
 const HISTORY_MS = 10 * 60_000;
@@ -191,7 +193,7 @@ async function enforce(
   }
   const excerpt = escapeMarkdown(message.content.replace(/\s+/gu, ' ').slice(0, 150));
   await reportIncident(message.guild, {
-    type: info.incident,
+    type: violation.incident ?? info.incident,
     severity: violation.detail.includes('@everyone') ? 'IMPORTANT' : info.severity,
     userId: member.id,
     rule: reason,
@@ -215,7 +217,20 @@ function settingsOf(rule: SecurityRule) {
  * Garde de message : examine chaque message selon les règles actives du serveur et applique la
  * première règle enfreinte (de la plus grave à la plus légère). Vrai si le message est retenu.
  */
-export async function automodGuard(message: Message<true>): Promise<boolean> {
+export function automodGuard(message: Message<true>): Promise<boolean> {
+  return examine(message, false);
+}
+
+/**
+ * Message modifié : seules les règles qui portent sur le contenu sont vérifiées (un message
+ * modifié ne compte pas comme un nouveau message pour l'anti-spam). Vrai si le message est retenu.
+ */
+export function automodEditGuard(message: Message<true>): Promise<boolean> {
+  return examine(message, true);
+}
+
+async function examine(message: Message<true>, edited: boolean): Promise<boolean> {
+  if (message.author.bot || message.webhookId) return false;
   const rules = await listSecurityRules(message.guildId);
   if (!rules.some((rule) => rule.enabled)) return false;
   if (!(await isModuleEnabled(message.guildId, MODULE_ID))) return false;
@@ -234,14 +249,16 @@ export async function automodGuard(message: Message<true>): Promise<boolean> {
     ),
   ];
   const now = Date.now();
-  const history = track(`${message.guildId}:${member.id}`, {
+  const entry: TrackedMessage = {
     at: now,
     messageId: message.id,
     channelId: message.channelId,
     normalized: normalizeContent(message.content),
     mentions: message.mentions.users.size + message.mentions.roles.size,
     hasLink: hosts.length > 0,
-  });
+  };
+  const history = edited ? [entry] : track(`${message.guildId}:${member.id}`, entry);
+  let prepared: PreparedText | null = null;
   const facts = {
     content: message.content,
     hosts,
@@ -250,12 +267,16 @@ export async function automodGuard(message: Message<true>): Promise<boolean> {
     everyoneAttempt:
       mentionsEveryone(message.content) &&
       !message.channel.permissionsFor(member).has(PermissionFlagsBits.MentionEveryone),
+    attachments: [...message.attachments.values()].map((attachment) => attachment.name),
+    prepared: () => (prepared ??= prepareText(message.content)),
     history,
     now,
   };
   const context: DetectionContext = {
     allowedDomains: config.allowedDomains,
     blockedDomains: config.blockedDomains,
+    blockedExtensions: config.blockedExtensions,
+    bannedTerms: () => listBannedTerms(message.guildId),
     resolveInvite: (code) => resolveInvite(message, code),
     guildId: message.guildId,
   };
@@ -263,9 +284,13 @@ export async function automodGuard(message: Message<true>): Promise<boolean> {
   const byType = new Map<SecurityRuleType, SecurityRule>(rules.map((rule) => [rule.type, rule]));
   for (const type of RULE_ORDER) {
     const rule = byType.get(type);
-    if (!rule || !ruleApplies(rule, member, [message.channelId, parentId])) continue;
+    if (!rule || (edited && !RULES[type].onEdit)) continue;
+    if (!ruleApplies(rule, member, [message.channelId, parentId])) continue;
     const violation = await detect(type, facts, settingsOf(rule), context);
-    if (violation) return enforce(message, member, rule, violation);
+    if (violation) {
+      if (edited) violation.detail += ' (message modifié)';
+      return enforce(message, member, rule, violation);
+    }
   }
   return false;
 }

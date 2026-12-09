@@ -25,6 +25,7 @@ export const TYPE_LABELS: Record<IncidentType, string> = {
   QUARANTINE: 'Quarantaine',
   AUTO_SANCTION: 'Sanction automatique',
   SUSPICIOUS: 'Comportement suspect',
+  BANNED_CONTENT: 'Contenu interdit',
   OTHER: 'Autre',
 };
 

@@ -8,6 +8,14 @@ process.env.LOG_LEVEL = 'fatal';
 
 import { takeSanctionSlot } from '../src/modules/security/services/automod/automod.service';
 import {
+  extensionOf,
+  findBannedTerm,
+  findForbiddenFile,
+  normalizeExtension,
+  normalizeTerm,
+  prepareText,
+} from '../src/modules/security/services/automod/words';
+import {
   detectLookalike,
   levenshtein,
   matchesDomain,
@@ -110,20 +118,27 @@ const tracked = (index: number, overrides: Partial<TrackedMessage> = {}): Tracke
   ...overrides,
 });
 
-const facts = (history: TrackedMessage[], overrides: Partial<MessageFacts> = {}): MessageFacts => ({
-  content: '',
-  hosts: [],
-  inviteCodes: [],
-  mentions: 0,
-  everyoneAttempt: false,
-  history,
-  now: history.at(-1)!.at,
-  ...overrides,
-});
+const facts = (history: TrackedMessage[], overrides: Partial<MessageFacts> = {}): MessageFacts => {
+  const content = overrides.content ?? '';
+  return {
+    content,
+    hosts: [],
+    inviteCodes: [],
+    mentions: 0,
+    everyoneAttempt: false,
+    attachments: [],
+    prepared: () => prepareText(content),
+    history,
+    now: history.at(-1)!.at,
+    ...overrides,
+  };
+};
 
 const context = (overrides: Partial<DetectionContext> = {}): DetectionContext => ({
   allowedDomains: [],
   blockedDomains: [],
+  blockedExtensions: [],
+  bannedTerms: async () => [],
   resolveInvite: async () => null,
   guildId: 'g',
   ...overrides,
@@ -244,5 +259,145 @@ describe('règles', () => {
     expect(takeSanctionSlot('g:u:SPAM', 30_000)).toBe(false);
     expect(takeSanctionSlot('g:u:LINK', 30_000)).toBe(true);
     expect(takeSanctionSlot('g:u:SPAM', 61_000)).toBe(true);
+  });
+});
+
+describe('mots interdits', () => {
+  const terms = [
+    { term: 'connard', partial: false },
+    { term: 'va te faire', partial: false },
+    { term: 'con', partial: false },
+  ];
+  const find = (text: string, list = terms) => findBannedTerm(prepareText(text), list);
+
+  it('normalise les termes saisis', () => {
+    expect(normalizeTerm('  CONNÂRD ')).toBe('connard');
+    expect(normalizeTerm('Va  te, faire !')).toBe('va te faire');
+    expect(normalizeTerm('!!! ...')).toBeNull();
+    expect(normalizeTerm('a'.repeat(101))).toBeNull();
+  });
+
+  it('trouve un mot entier, sans tenir compte des majuscules ni des accents', () => {
+    expect(find('Quel CONNÂRD celui-là')).toEqual({ term: 'connard', evasion: false });
+    expect(find("t'es con.")).toEqual({ term: 'con', evasion: false });
+  });
+
+  it('ne bloque pas un mot plus long qui contient le terme', () => {
+    expect(find('Un bon conseil, une contribution, du contenu')).toBeNull();
+    expect(find('Contactez-nous par écrit')).toBeNull();
+  });
+
+  it('trouve une expression entière, mot pour mot', () => {
+    expect(find('Mais va te faire voir')).toEqual({ term: 'va te faire', evasion: false });
+    expect(find('va, te ; faire')).toEqual({ term: 'va te faire', evasion: false });
+    expect(find('Je vais te faire un gâteau')).toBeNull();
+  });
+
+  it('repère les déguisements et les signale comme contournement', () => {
+    for (const text of [
+      'c0nn4rd',
+      'c.o.n.n.a.r.d',
+      'C O N N A R D',
+      'connnnnnard',
+      'c-o-n',
+      '©onnard',
+    ]) {
+      expect(find(text, terms)?.evasion, text).toBe(text === '©onnard' ? undefined : true);
+    }
+  });
+
+  it('un terme partiel est cherché aussi dans les mots', () => {
+    const list = [{ term: 'arnaque', partial: true }];
+    expect(find('Encore des arnaqueurs', list)).toEqual({ term: 'arnaque', evasion: false });
+    expect(find('4rn4qu3urs !', list)).toEqual({ term: 'arnaque', evasion: true });
+  });
+
+  it('les nombres ordinaires ne déclenchent rien', () => {
+    expect(find('Rendez-vous le 14 à 18h, salle 3', terms)).toBeNull();
+  });
+});
+
+describe('fichiers interdits', () => {
+  it('normalise les extensions saisies', () => {
+    expect(normalizeExtension('.EXE')).toBe('exe');
+    expect(normalizeExtension('ps1')).toBe('ps1');
+    expect(normalizeExtension('e x e')).toBeNull();
+    expect(normalizeExtension('')).toBeNull();
+  });
+
+  it('retient la dernière extension du nom', () => {
+    expect(extensionOf('photo.jpg.exe')).toBe('exe');
+    expect(extensionOf('SETUP.EXE')).toBe('exe');
+    expect(extensionOf('setup.exe.')).toBe('exe');
+    expect(extensionOf('LISEZMOI')).toBeNull();
+  });
+
+  it('signale le premier fichier interdit', () => {
+    expect(findForbiddenFile(['a.png', 'b.jpg.scr'], ['exe', 'scr'])).toEqual({
+      filename: 'b.jpg.scr',
+      extension: 'scr',
+    });
+    expect(findForbiddenFile(['a.png', 'notes.txt'], ['exe'])).toBeNull();
+  });
+});
+
+describe('règles de contenu', () => {
+  const one = [tracked(1)];
+
+  it('mots interdits : incident de contournement si le terme est déguisé', async () => {
+    const ctx = context({ bannedTerms: async () => [{ term: 'connard', partial: false }] });
+    const plain = await detect(
+      'BANNED_WORDS',
+      facts(one, { content: 'espèce de connard' }),
+      { threshold: 1, windowSeconds: 1 },
+      ctx,
+    );
+    expect(plain?.incident).toBeUndefined();
+    expect(plain?.detail).toContain('connard');
+    const disguised = await detect(
+      'BANNED_WORDS',
+      facts(one, { content: 'c.o.n.n.a.r.d' }),
+      { threshold: 1, windowSeconds: 1 },
+      ctx,
+    );
+    expect(disguised?.incident).toBe('RULE_EVASION');
+    expect(
+      await detect(
+        'BANNED_WORDS',
+        facts(one, { content: 'bonjour' }),
+        { threshold: 1, windowSeconds: 1 },
+        ctx,
+      ),
+    ).toBeNull();
+  });
+
+  it('mots interdits : rien sans liste', async () => {
+    expect(
+      await detect(
+        'BANNED_WORDS',
+        facts(one, { content: 'connard' }),
+        { threshold: 1, windowSeconds: 1 },
+        context(),
+      ),
+    ).toBeNull();
+  });
+
+  it('fichiers interdits : selon la liste du serveur', async () => {
+    const ctx = context({ blockedExtensions: ['exe'] });
+    const hit = await detect(
+      'FORBIDDEN_FILES',
+      facts(one, { attachments: ['jeu.exe'] }),
+      { threshold: 1, windowSeconds: 1 },
+      ctx,
+    );
+    expect(hit?.detail).toBe('fichier interdit .exe');
+    expect(
+      await detect(
+        'FORBIDDEN_FILES',
+        facts(one, { attachments: ['jeu.zip'] }),
+        { threshold: 1, windowSeconds: 1 },
+        ctx,
+      ),
+    ).toBeNull();
   });
 });

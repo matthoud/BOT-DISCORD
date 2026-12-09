@@ -6,11 +6,15 @@ import {
 } from 'discord.js';
 import type { RuleAction, SecurityRule, SecurityRuleType } from '@prisma/client';
 import {
+  addBannedTerm,
   getSecurityConfig,
+  listBannedTerms,
   listSecurityRules,
+  removeBannedTerm,
   saveSecurityRule,
   toggleListEntry,
   toggleRuleListEntry,
+  updateSecurityConfig,
   type SecurityRuleUpdate,
 } from '../../../../core/database/repositories/security.repository';
 import { BotError } from '../../../../core/errors/BotError';
@@ -18,10 +22,18 @@ import { baseEmbed, successEmbed } from '../../../../core/ui/embeds';
 import { formatDuration } from '../../../../utils/duration';
 import { normalizeDomainInput } from './domains';
 import { ACTION_LABELS, ACTIONS, RULE_ORDER, RULES } from './rules';
+import {
+  DEFAULT_BLOCKED_EXTENSIONS,
+  normalizeExtension,
+  normalizeTerm,
+  TERM_MAX_LENGTH,
+} from './words';
 
 type Interaction = ChatInputCommandInteraction<'cached'>;
 
 export const DOMAIN_LIST_LIMIT = 100;
+export const TERM_LIMIT = 200;
+export const EXTENSION_LIMIT = 50;
 const RULE_LIST_LIMIT = 25;
 
 /* ----------------------------------------------------------- Définitions */
@@ -29,7 +41,7 @@ const RULE_LIST_LIMIT = 25;
 export function ruleOptions(sub: SlashCommandSubcommandBuilder): SlashCommandSubcommandBuilder {
   return sub
     .setName('rule')
-    .setDescription('Active et règle une protection : anti-spam, anti-lien, anti-mentions.')
+    .setDescription('Active et règle une protection : spam, liens, mentions, mots, fichiers.')
     .addStringOption((option) =>
       option
         .setName('regle')
@@ -107,6 +119,57 @@ export function domainListOptions(
     )
     .addStringOption((option) =>
       option.setName('domaine').setDescription('Domaine, par exemple exemple.fr').setMaxLength(253),
+    );
+}
+
+export function wordsOptions(sub: SlashCommandSubcommandBuilder): SlashCommandSubcommandBuilder {
+  return sub
+    .setName('words')
+    .setDescription('Mots et expressions interdits (règle « Mots interdits »).')
+    .addStringOption((option) =>
+      option
+        .setName('action')
+        .setDescription('Action')
+        .setRequired(true)
+        .addChoices(
+          { name: 'Ajouter', value: 'add' },
+          { name: 'Retirer', value: 'remove' },
+          { name: 'Afficher', value: 'list' },
+        ),
+    )
+    .addStringOption((option) =>
+      option
+        .setName('terme')
+        .setDescription('Mot ou expression (accents et majuscules ignorés)')
+        .setMaxLength(TERM_MAX_LENGTH),
+    )
+    .addBooleanOption((option) =>
+      option
+        .setName('partiel')
+        .setDescription('Chercher aussi à l’intérieur des mots (non par défaut : mots entiers)'),
+    );
+}
+
+export function extensionsOptions(
+  sub: SlashCommandSubcommandBuilder,
+): SlashCommandSubcommandBuilder {
+  return sub
+    .setName('extensions')
+    .setDescription('Extensions de fichiers interdites (règle « Fichiers interdits »).')
+    .addStringOption((option) =>
+      option
+        .setName('action')
+        .setDescription('Action')
+        .setRequired(true)
+        .addChoices(
+          { name: 'Ajouter', value: 'add' },
+          { name: 'Retirer', value: 'remove' },
+          { name: 'Afficher', value: 'list' },
+          { name: 'Rétablir la liste par défaut', value: 'reset' },
+        ),
+    )
+    .addStringOption((option) =>
+      option.setName('extension').setDescription('Extension, par exemple exe').setMaxLength(12),
     );
 }
 
@@ -196,6 +259,12 @@ export async function handleRule(interaction: Interaction): Promise<void> {
     type === 'LINK_BLACKLIST' && config.blockedDomains.length === 0
       ? '⚠️ Aucun domaine interdit : ajoutez-en avec `/security-admin blacklist`.'
       : null,
+    type === 'BANNED_WORDS' && (await listBannedTerms(interaction.guildId)).length === 0
+      ? '⚠️ Aucun mot interdit : ajoutez-en avec `/security-admin words`.'
+      : null,
+    type === 'FORBIDDEN_FILES' && config.blockedExtensions.length === 0
+      ? '⚠️ Aucune extension interdite : ajoutez-en avec `/security-admin extensions`.'
+      : null,
     rule.action === 'WARN'
       ? '-# Les avertissements passent par le module Modération, qui doit être actif.'
       : null,
@@ -258,6 +327,122 @@ export async function handleDomainList(interaction: Interaction, allowed: boolea
     embeds: [
       successEmbed(
         `${action === 'add' ? 'Ajouté' : 'Retiré'} : \`${domain}\` (sous-domaines compris). ${title} : ${config[field].length}.`,
+      ),
+    ],
+    flags: MessageFlags.Ephemeral,
+  });
+}
+
+/** Liste affichable dans une description d'embed (4 096 caractères au plus). */
+function listing(items: string[]): string {
+  if (items.length === 0) return 'Aucun.';
+  let text = '';
+  for (const [index, item] of items.entries()) {
+    const next = `${text}${index > 0 ? ', ' : ''}${item}`;
+    if (next.length > 3900) return `${text}… (+${items.length - index})`;
+    text = next;
+  }
+  return text;
+}
+
+export async function handleWords(interaction: Interaction): Promise<void> {
+  const action = interaction.options.getString('action', true);
+  if (action === 'list') {
+    const terms = await listBannedTerms(interaction.guildId);
+    await interaction.reply({
+      embeds: [
+        baseEmbed()
+          .setTitle(`Mots interdits (${terms.length}/${TERM_LIMIT})`)
+          .setDescription(
+            listing(
+              terms.map((entry) => `\`${entry.term}\`${entry.partial ? ' *(partiel)*' : ''}`),
+            ),
+          )
+          .setFooter({
+            text: 'Recherche par mots entiers, sauf termes partiels. Majuscules, accents et déguisements (c0nn4rd, c.o.n) ignorés.',
+          }),
+      ],
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+  const raw = interaction.options.getString('terme');
+  const term = raw ? normalizeTerm(raw) : null;
+  if (!term) throw new BotError('Indiquez un mot ou une expression contenant au moins une lettre.');
+  if (action === 'remove') {
+    if (!(await removeBannedTerm(interaction.guildId, term)))
+      throw new BotError(`\`${term}\` ne fait pas partie des mots interdits.`);
+    await interaction.reply({
+      embeds: [successEmbed(`Retiré des mots interdits : \`${term}\`.`)],
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+  const partial = interaction.options.getBoolean('partiel') ?? false;
+  if (partial && term.replace(/ /gu, '').length < 3)
+    throw new BotError(
+      'Un terme partiel doit compter au moins 3 lettres : il bloquerait trop de mots.',
+    );
+  const added = await addBannedTerm(
+    interaction.guildId,
+    term,
+    partial,
+    interaction.user.id,
+    TERM_LIMIT,
+  );
+  if (!added) throw new BotError(`La liste est limitée à ${TERM_LIMIT} mots ou expressions.`);
+  const rule = (await listSecurityRules(interaction.guildId)).find(
+    (entry) => entry.type === 'BANNED_WORDS',
+  );
+  await interaction.reply({
+    embeds: [
+      successEmbed(
+        `Interdit : \`${term}\` (${partial ? 'aussi à l’intérieur des mots' : 'mot ou expression entière'}).${
+          rule?.enabled
+            ? ''
+            : '\n⚠️ La règle est inactive : `/security-admin rule regle:Mots interdits`.'
+        }`,
+      ),
+    ],
+    flags: MessageFlags.Ephemeral,
+  });
+}
+
+export async function handleExtensions(interaction: Interaction): Promise<void> {
+  const action = interaction.options.getString('action', true);
+  if (action === 'list' || action === 'reset') {
+    const config =
+      action === 'reset'
+        ? await updateSecurityConfig(interaction.guildId, {
+            blockedExtensions: DEFAULT_BLOCKED_EXTENSIONS,
+          })
+        : await getSecurityConfig(interaction.guildId);
+    await interaction.reply({
+      embeds: [
+        baseEmbed()
+          .setTitle(
+            `${action === 'reset' ? 'Liste rétablie — ' : ''}Extensions interdites (${config.blockedExtensions.length})`,
+          )
+          .setDescription(listing(config.blockedExtensions.map((ext) => `\`.${ext}\``))),
+      ],
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+  const raw = interaction.options.getString('extension');
+  const extension = raw ? normalizeExtension(raw) : null;
+  if (!extension) throw new BotError('Indiquez une extension valide, par exemple `exe`.');
+  const config = await toggleListEntry(
+    interaction.guildId,
+    'blockedExtensions',
+    extension,
+    action === 'add',
+    EXTENSION_LIMIT,
+  );
+  await interaction.reply({
+    embeds: [
+      successEmbed(
+        `${action === 'add' ? 'Interdite' : 'Autorisée'} : \`.${extension}\`. Extensions interdites : ${config.blockedExtensions.length}.`,
       ),
     ],
     flags: MessageFlags.Ephemeral,

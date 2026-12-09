@@ -1,6 +1,7 @@
 import type { IncidentSeverity, IncidentType, RuleAction, SecurityRuleType } from '@prisma/client';
 import { matchesAny, REPUTATION_PROVIDERS } from './domains';
 import { countEmojis, countLines, longestRun } from './text';
+import { findBannedTerm, findForbiddenFile, type PreparedText } from './words';
 
 export interface RuleInfo {
   label: string;
@@ -10,6 +11,8 @@ export interface RuleInfo {
   defaultWindowSeconds: number | null;
   incident: IncidentType;
   severity: IncidentSeverity;
+  /** Règle vérifiée aussi quand un message est modifié (règles qui ne dépendent que du contenu). */
+  onEdit: boolean;
 }
 
 export const RULES: Record<SecurityRuleType, RuleInfo> = {
@@ -20,6 +23,7 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: 5,
     incident: 'SPAM',
     severity: 'WARNING',
+    onEdit: false,
   },
   SPAM_DUPLICATE: {
     label: 'Messages identiques répétés',
@@ -28,6 +32,7 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: 30,
     incident: 'SPAM',
     severity: 'WARNING',
+    onEdit: false,
   },
   SPAM_EMOJI: {
     label: 'Spam d’emojis',
@@ -36,6 +41,7 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: null,
     incident: 'SPAM',
     severity: 'WARNING',
+    onEdit: true,
   },
   SPAM_FLOOD: {
     label: 'Flood',
@@ -44,6 +50,7 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: null,
     incident: 'SPAM',
     severity: 'WARNING',
+    onEdit: true,
   },
   SPAM_LINKS: {
     label: 'Spam de liens',
@@ -52,6 +59,7 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: 30,
     incident: 'SPAM',
     severity: 'WARNING',
+    onEdit: false,
   },
   INVITES: {
     label: 'Invitations Discord',
@@ -60,6 +68,7 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: null,
     incident: 'SPAM',
     severity: 'WARNING',
+    onEdit: true,
   },
   LINK_BLACKLIST: {
     label: 'Domaines interdits',
@@ -68,6 +77,7 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: null,
     incident: 'DANGEROUS_LINK',
     severity: 'WARNING',
+    onEdit: true,
   },
   LINK_PHISHING: {
     label: 'Phishing (imitation de sites connus)',
@@ -76,6 +86,7 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: null,
     incident: 'DANGEROUS_LINK',
     severity: 'IMPORTANT',
+    onEdit: true,
   },
   MASS_MENTION: {
     label: 'Mentions abusives',
@@ -84,14 +95,35 @@ export const RULES: Record<SecurityRuleType, RuleInfo> = {
     defaultWindowSeconds: 30,
     incident: 'MASS_MENTION',
     severity: 'WARNING',
+    onEdit: true,
+  },
+  BANNED_WORDS: {
+    label: 'Mots interdits',
+    thresholdLabel: null,
+    defaultThreshold: null,
+    defaultWindowSeconds: null,
+    incident: 'BANNED_CONTENT',
+    severity: 'WARNING',
+    onEdit: true,
+  },
+  FORBIDDEN_FILES: {
+    label: 'Fichiers interdits',
+    thresholdLabel: null,
+    defaultThreshold: null,
+    defaultWindowSeconds: null,
+    incident: 'BANNED_CONTENT',
+    severity: 'IMPORTANT',
+    onEdit: false,
   },
 };
 
 /** Ordre d'examen : les menaces les plus graves d'abord. */
 export const RULE_ORDER: SecurityRuleType[] = [
   'LINK_PHISHING',
+  'FORBIDDEN_FILES',
   'LINK_BLACKLIST',
   'INVITES',
+  'BANNED_WORDS',
   'MASS_MENTION',
   'SPAM_RATE',
   'SPAM_DUPLICATE',
@@ -127,6 +159,10 @@ export interface MessageFacts {
   inviteCodes: string[];
   mentions: number;
   everyoneAttempt: boolean;
+  /** Noms des fichiers joints. */
+  attachments: string[];
+  /** Texte préparé pour la recherche des mots interdits (calculé à la première demande). */
+  prepared(): PreparedText;
   /** Messages récents du membre, celui-ci compris (le plus récent en dernier). */
   history: TrackedMessage[];
   now: number;
@@ -141,11 +177,15 @@ export interface Violation {
   detail: string;
   /** Messages à supprimer (par défaut, seulement le message examiné). */
   messages: { messageId: string; channelId: string }[];
+  /** Type d'incident, s'il diffère de celui de la règle (contournement, par exemple). */
+  incident?: IncidentType;
 }
 
 export interface DetectionContext {
   allowedDomains: string[];
   blockedDomains: string[];
+  blockedExtensions: string[];
+  bannedTerms(): Promise<readonly { term: string; partial: boolean }[]>;
   /** Serveur visé par chaque invitation (`null` si l'invitation est invalide ou inaccessible). */
   resolveInvite(code: string): Promise<string | null>;
   guildId: string;
@@ -191,6 +231,23 @@ export async function detect(
           return { detail: `invitation discord.gg/${code}`, messages: self };
       }
       return null;
+    }
+    case 'FORBIDDEN_FILES': {
+      const file = findForbiddenFile(facts.attachments, context.blockedExtensions);
+      return file ? { detail: `fichier interdit .${file.extension}`, messages: self } : null;
+    }
+    case 'BANNED_WORDS': {
+      const terms = await context.bannedTerms();
+      if (terms.length === 0 || !facts.content) return null;
+      const match = findBannedTerm(facts.prepared(), terms);
+      if (!match) return null;
+      return match.evasion
+        ? {
+            detail: `mot interdit « ${match.term} » déguisé`,
+            messages: self,
+            incident: 'RULE_EVASION',
+          }
+        : { detail: `mot interdit « ${match.term} »`, messages: self };
     }
     case 'MASS_MENTION': {
       if (facts.everyoneAttempt)

@@ -20,10 +20,14 @@ import { buildIncidentEmbed, resolveAlertChannel } from '../services/alerts';
 import { setupQuarantine } from '../services/quarantine.setup';
 import {
   domainListOptions,
+  extensionsOptions,
   handleDomainList,
+  handleExtensions,
   handleRule,
   handleRules,
+  handleWords,
   ruleOptions,
+  wordsOptions,
 } from '../services/automod/automod.config';
 import {
   disableVerification,
@@ -159,7 +163,9 @@ const command: Command = {
         .setDescription('Affiche les règles anti-spam, anti-lien et anti-mentions.'),
     )
     .addSubcommand((sub) => domainListOptions(sub, true))
-    .addSubcommand((sub) => domainListOptions(sub, false)),
+    .addSubcommand((sub) => domainListOptions(sub, false))
+    .addSubcommand((sub) => wordsOptions(sub))
+    .addSubcommand((sub) => extensionsOptions(sub)),
   userPermissions: [PermissionFlagsBits.ManageGuild],
   cooldown: 3,
 
@@ -261,6 +267,8 @@ const command: Command = {
     if (subcommand === 'rules') return handleRules(interaction);
     if (subcommand === 'whitelist') return handleDomainList(interaction, true);
     if (subcommand === 'blacklist') return handleDomainList(interaction, false);
+    if (subcommand === 'words') return handleWords(interaction);
+    if (subcommand === 'extensions') return handleExtensions(interaction);
 
     // Exemptions.
     const add = subcommand === 'exempt-add';

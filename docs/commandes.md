@@ -806,7 +806,7 @@ Définit la sanction appliquée à un nombre d'avertissements.
 | Option | Type | Description |
 |---|---|---|
 | `seuil` | nombre entier, obligatoire, min. 1, max. 50 | Nombre d'avertissements actifs déclenchant la sanction |
-| `action` | texte, obligatoire | Sanction à appliquer — choix : Exclusion temporaire, Expulsion, Bannissement |
+| `action` | texte, obligatoire | Sanction à appliquer — choix : Avertissement renforcé, Exclusion temporaire, Expulsion, Bannissement, Intervention du staff |
 | `duree` | texte | Durée (obligatoire pour une exclusion, optionnelle pour un bannissement) |
 
 #### /sanctions remove
@@ -821,9 +821,37 @@ Supprime la sanction automatique d'un seuil.
 
 #### /sanctions list
 
-Affiche les sanctions automatiques configurées.
+Affiche les sanctions automatiques et leurs réglages.
 
 `/sanctions list`
+
+#### /sanctions preset
+
+Installe l’échelle type : renforcé, exclusion 10 min, exclusion 1 h, staff.
+
+`/sanctions preset`
+
+#### /sanctions validity
+
+Durée pendant laquelle un avertissement compte pour les sanctions.
+
+`/sanctions validity jours`
+
+| Option | Type | Description |
+|---|---|---|
+| `jours` | nombre entier, obligatoire, min. 0, max. 3650 | Nombre de jours (0 = les avertissements n’expirent jamais) |
+
+#### /sanctions appeals
+
+Contestation des sanctions par les membres (bouton en message privé).
+
+`/sanctions appeals [salon] [delai] [desactiver]`
+
+| Option | Type | Description |
+|---|---|---|
+| `salon` | salon | Salon du staff recevant les contestations |
+| `delai` | nombre entier, min. 1, max. 365 | Jours pendant lesquels une sanction peut être contestée (14 par défaut) |
+| `desactiver` | oui / non | Ne plus accepter de contestations |
 
 ### /timeout
 

@@ -26,7 +26,13 @@ export async function ensureGuild(guildId: string): Promise<void> {
 
 export async function updateGuildConfig(
   guildId: string,
-  data: { dmOnSanction?: boolean; timezone?: string },
+  data: {
+    dmOnSanction?: boolean;
+    timezone?: string;
+    warningExpiryDays?: number;
+    appealChannelId?: string | null;
+    appealWindowDays?: number;
+  },
 ): Promise<GuildConfig> {
   const config = await prisma.guildConfig.upsert({
     where: { guildId },

@@ -1,5 +1,5 @@
 import { PermissionFlagsBits, type Interaction } from 'discord.js';
-import type { ComponentInteraction } from '../../types';
+import type { ComponentInteraction, DirectComponentInteraction } from '../../types';
 import type { BotClient } from '../client';
 import { CooldownManager } from '../cooldowns/CooldownManager';
 import { isModuleEnabled } from '../database/repositories/module.repository';
@@ -82,7 +82,10 @@ async function handleAutocomplete(client: BotClient, interaction: Interaction): 
   }
 }
 
-async function handleComponent(client: BotClient, interaction: ComponentInteraction): Promise<void> {
+async function handleComponent(
+  client: BotClient,
+  interaction: ComponentInteraction,
+): Promise<void> {
   const { id, args } = parseComponentId(interaction.customId);
   // Les composants temporaires (« tmp: ») sont traités par des collecteurs locaux.
   const handler = client.components.get(id);
@@ -104,8 +107,29 @@ async function handleComponent(client: BotClient, interaction: ComponentInteract
   await handler.execute(interaction, args);
 }
 
+/**
+ * Composant utilisé en message privé : seuls les gestionnaires qui le prévoient (`executeDirect`)
+ * sont appelés, pour un serveur où le bot est encore présent et le module actif.
+ */
+async function handleDirectComponent(
+  client: BotClient,
+  interaction: DirectComponentInteraction,
+): Promise<void> {
+  const { id, args } = parseComponentId(interaction.customId);
+  const handler = client.components.get(id);
+  if (!handler?.executeDirect) return;
+  const [guildId = '', ...rest] = args;
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) throw new BotError("Le bot n'est plus présent sur ce serveur.");
+  await assertModuleEnabled(client, guild.id, handler.moduleId);
+  await handler.executeDirect(interaction, guild, rest);
+}
+
 /** Point d'entrée unique de toutes les interactions Discord. */
-export async function handleInteraction(client: BotClient, interaction: Interaction): Promise<void> {
+export async function handleInteraction(
+  client: BotClient,
+  interaction: Interaction,
+): Promise<void> {
   try {
     if (interaction.isChatInputCommand()) {
       await handleCommand(client, interaction);
@@ -116,6 +140,11 @@ export async function handleInteraction(client: BotClient, interaction: Interact
       interaction.inCachedGuild()
     ) {
       await handleComponent(client, interaction);
+    } else if (
+      (interaction.isMessageComponent() || interaction.isModalSubmit()) &&
+      !interaction.inGuild()
+    ) {
+      await handleDirectComponent(client, interaction);
     }
   } catch (error) {
     await handleInteractionError(interaction, error);

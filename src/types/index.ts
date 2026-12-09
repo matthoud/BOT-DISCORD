@@ -2,6 +2,7 @@ import type {
   AutocompleteInteraction,
   ChatInputCommandInteraction,
   ClientEvents,
+  Guild,
   MessageComponentInteraction,
   ModalSubmitInteraction,
   RESTPostAPIChatInputApplicationCommandsJSONBody,
@@ -43,8 +44,7 @@ export function defineEvent<K extends keyof ClientEvents>(event: BotEvent<K>): B
 }
 
 export type ComponentInteraction =
-  | MessageComponentInteraction<'cached'>
-  | ModalSubmitInteraction<'cached'>;
+  MessageComponentInteraction<'cached'> | ModalSubmitInteraction<'cached'>;
 
 /**
  * Gestionnaire persistant de composant (bouton, menu, modal).
@@ -55,7 +55,23 @@ export interface ComponentHandler {
   id: string;
   userPermissions?: bigint[];
   execute(interaction: ComponentInteraction, args: string[]): Promise<void>;
+  /**
+   * Composant utilisable en message privé (hors de tout serveur), par exemple le bouton
+   * « Contester » d'une sanction. Sans ce champ, toute interaction privée est ignorée.
+   *
+   * Le premier argument du `customId` doit être l'identifiant du serveur concerné : le cœur
+   * vérifie que le bot y est encore et que le module y est actif, puis appelle `executeDirect`.
+   * Le gestionnaire doit lui-même vérifier que l'utilisateur a le droit d'agir (aucune
+   * permission de serveur n'existe en message privé).
+   */
+  executeDirect?(
+    interaction: DirectComponentInteraction,
+    guild: Guild,
+    args: string[],
+  ): Promise<void>;
 }
+
+export type DirectComponentInteraction = MessageComponentInteraction | ModalSubmitInteraction;
 
 export interface LoadedComponent extends ComponentHandler {
   moduleId: string;

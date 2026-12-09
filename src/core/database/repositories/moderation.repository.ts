@@ -1,12 +1,15 @@
+import { Prisma } from '@prisma/client';
 import type {
+  AppealStatus,
   CaseType,
   ModerationCase,
   SanctionAction,
+  SanctionAppeal,
   SanctionRule,
   Warning,
 } from '@prisma/client';
 import { prisma } from '../prisma';
-import { ensureGuild, invalidateGuildConfig } from './guild.repository';
+import { ensureGuild, getGuildConfig, invalidateGuildConfig } from './guild.repository';
 
 export interface CreateCaseInput {
   guildId: string;
@@ -81,12 +84,29 @@ export async function createWarning(data: {
   return prisma.warning.create({ data });
 }
 
+/**
+ * Avertissements qui comptent : actifs et, si le serveur a fixé une durée de validité, assez récents.
+ * La validité est appliquée à la lecture : changer la durée vaut aussi pour les avertissements passés,
+ * et aucun avertissement n'est jamais modifié ni supprimé par son expiration.
+ */
+async function validWarnings(guildId: string, userId: string): Promise<Prisma.WarningWhereInput> {
+  const { warningExpiryDays } = await getGuildConfig(guildId);
+  return {
+    guildId,
+    userId,
+    active: true,
+    ...(warningExpiryDays > 0
+      ? { createdAt: { gt: new Date(Date.now() - warningExpiryDays * 86_400_000) } }
+      : {}),
+  };
+}
+
 export async function listActiveWarnings(
   guildId: string,
   userId: string,
 ): Promise<WarningWithCase[]> {
   return prisma.warning.findMany({
-    where: { guildId, userId, active: true },
+    where: await validWarnings(guildId, userId),
     orderBy: { createdAt: 'desc' },
     include: { case: { select: { caseNumber: true } } },
   });
@@ -95,7 +115,34 @@ export async function listActiveWarnings(
 export type WarningWithCase = Warning & { case: { caseNumber: number } | null };
 
 export async function countActiveWarnings(guildId: string, userId: string): Promise<number> {
-  return prisma.warning.count({ where: { guildId, userId, active: true } });
+  return prisma.warning.count({ where: await validWarnings(guildId, userId) });
+}
+
+/** Avertissements encore actifs mais expirés (ils ne comptent plus pour les sanctions). */
+export async function countExpiredWarnings(guildId: string, userId: string): Promise<number> {
+  const { warningExpiryDays } = await getGuildConfig(guildId);
+  if (warningExpiryDays === 0) return 0;
+  return prisma.warning.count({
+    where: {
+      guildId,
+      userId,
+      active: true,
+      createdAt: { lte: new Date(Date.now() - warningExpiryDays * 86_400_000) },
+    },
+  });
+}
+
+/** Désactive l'avertissement lié à un cas (contestation acceptée). Vrai s'il était actif. */
+export async function revokeWarningOfCase(caseId: number): Promise<boolean> {
+  const result = await prisma.warning.updateMany({
+    where: { caseId, active: true },
+    data: { active: false },
+  });
+  return result.count > 0;
+}
+
+export async function getCase(guildId: string, caseId: number): Promise<ModerationCase | null> {
+  return prisma.moderationCase.findFirst({ where: { id: caseId, guildId } });
 }
 
 /** Désactive tous les avertissements actifs du membre. Retourne le nombre concerné. */
@@ -155,4 +202,69 @@ export async function upsertSanctionRule(
 export async function deleteSanctionRule(guildId: string, threshold: number): Promise<boolean> {
   const result = await prisma.sanctionRule.deleteMany({ where: { guildId, threshold } });
   return result.count > 0;
+}
+
+// --- Contestations ---
+
+export type AppealWithCase = SanctionAppeal & { case: ModerationCase };
+
+/** Enregistre une contestation ; `null` si la sanction a déjà été contestée. */
+export async function createAppeal(data: {
+  guildId: string;
+  caseId: number;
+  userId: string;
+  message: string;
+}): Promise<SanctionAppeal | null> {
+  try {
+    return await prisma.sanctionAppeal.create({ data });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+      return null;
+    throw error;
+  }
+}
+
+/** Retire une contestation qui n'a pas pu être transmise au staff (le membre pourra recommencer). */
+export async function deleteAppeal(id: number): Promise<void> {
+  await prisma.sanctionAppeal.deleteMany({ where: { id, status: 'PENDING' } });
+}
+
+export async function findAppealByCase(caseId: number): Promise<SanctionAppeal | null> {
+  return prisma.sanctionAppeal.findUnique({ where: { caseId } });
+}
+
+export async function getAppeal(guildId: string, id: number): Promise<AppealWithCase | null> {
+  return prisma.sanctionAppeal.findFirst({ where: { id, guildId }, include: { case: true } });
+}
+
+export async function setAppealStaffMessage(
+  id: number,
+  staffChannelId: string,
+  staffMessageId: string,
+): Promise<void> {
+  await prisma.sanctionAppeal.update({ where: { id }, data: { staffChannelId, staffMessageId } });
+}
+
+/**
+ * Tranche une contestation en attente. Atomique : si deux membres du staff cliquent en même
+ * temps, un seul obtient la décision (les autres reçoivent `false`).
+ */
+export async function decideAppeal(
+  id: number,
+  status: Exclude<AppealStatus, 'PENDING'>,
+  handledById: string,
+): Promise<boolean> {
+  const result = await prisma.sanctionAppeal.updateMany({
+    where: { id, status: 'PENDING' },
+    data: { status, handledById, handledAt: new Date() },
+  });
+  return result.count > 0;
+}
+
+export async function setAppealOutcome(id: number, outcome: string): Promise<void> {
+  await prisma.sanctionAppeal.update({ where: { id }, data: { outcome } });
+}
+
+export async function countPendingAppeals(guildId: string): Promise<number> {
+  return prisma.sanctionAppeal.count({ where: { guildId, status: 'PENDING' } });
 }

@@ -16,31 +16,51 @@ enum CaseType {
   BAN
   UNBAN
   CLEAR_WARNINGS
+  /// Avertissement annulé après une contestation acceptée.
+  REVOKE_WARNING
 }
 
 /// Sanction appliquée automatiquement lorsqu'un seuil d'avertissements est atteint.
 enum SanctionAction {
+  /// Message privé plus ferme annonçant l'étape suivante.
+  WARNING_NOTICE
   TIMEOUT
   KICK
   BAN
+  /// Aucune sanction : le staff est alerté et décide.
+  STAFF_ALERT
+}
+
+/// État d'une contestation de sanction.
+enum AppealStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
 }
 
 /// Racine de toutes les données d'un serveur Discord.
 model GuildConfig {
-  guildId      String   @id
+  guildId           String   @id
   /// Compteur servant à numéroter les cas de modération du serveur.
-  caseCounter  Int      @default(0)
+  caseCounter       Int      @default(0)
   /// Prévenir les membres sanctionnés par message privé.
-  dmOnSanction Boolean  @default(true)
+  dmOnSanction      Boolean  @default(true)
+  /// Validité des avertissements en jours : au-delà, ils ne comptent plus pour les sanctions. 0 = sans limite.
+  warningExpiryDays Int      @default(0)
+  /// Salon où le staff reçoit les contestations ; vide = contestation impossible.
+  appealChannelId   String?
+  /// Délai pour contester une sanction, en jours.
+  appealWindowDays  Int      @default(14)
   /// Fuseau horaire (identifiant IANA) utilisé pour interpréter les dates saisies sur ce serveur.
-  timezone     String   @default("Europe/Paris")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  timezone          String   @default("Europe/Paris")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   modules             ModuleConfig[]
   moderationCases     ModerationCase[]
   warnings            Warning[]
   sanctionRules       SanctionRule[]
+  sanctionAppeals     SanctionAppeal[]
   welcomeConfig       WelcomeConfig?
   loggingConfig       LoggingConfig?
   customPermissions   CustomPermission[]
@@ -126,8 +146,9 @@ model ModerationCase {
   resolved    Boolean   @default(true)
   createdAt   DateTime  @default(now())
 
-  guild    GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+  guild    GuildConfig     @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
   warnings Warning[]
+  appeal   SanctionAppeal?
 
   @@unique([guildId, caseNumber])
   @@index([guildId, targetId])
@@ -1029,4 +1050,27 @@ model SecurityBannedTerm {
   guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
 
   @@unique([guildId, term])
+}
+
+/// Contestation d'une sanction par le membre concerné (une seule par sanction).
+model SanctionAppeal {
+  id             Int          @id @default(autoincrement())
+  guildId        String
+  caseId         Int          @unique
+  userId         String
+  message        String
+  status         AppealStatus @default(PENDING)
+  /// Message publié dans le salon du staff.
+  staffChannelId String?
+  staffMessageId String?
+  handledById    String?
+  handledAt      DateTime?
+  /// Ce qui a été annulé (ou pourquoi rien ne l'a été) après une acceptation.
+  outcome        String?
+  createdAt      DateTime     @default(now())
+
+  guild GuildConfig    @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+  case  ModerationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([guildId, status])
 }

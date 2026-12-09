@@ -1,5 +1,5 @@
 import type { CaseType, ModerationCase } from '@prisma/client';
-import type { Guild, GuildMember, User } from 'discord.js';
+import type { Guild, GuildMember, Message, User } from 'discord.js';
 import { getGuildConfig } from '../../../core/database/repositories/guild.repository';
 import {
   countActiveWarnings,
@@ -13,6 +13,7 @@ import { logger } from '../../../core/logger';
 import { baseEmbed } from '../../../core/ui/embeds';
 import { formatDuration } from '../../../utils/duration';
 import { auditReason } from '../../../utils/interaction';
+import { appealComponents, appealNotice } from './appeal.presenter';
 import { buildCaseEmbed, CASE_STYLES } from './case.presenter';
 
 /** Durée maximale d'un timeout imposée par Discord : 28 jours. */
@@ -70,21 +71,23 @@ export async function recordCase(
 }
 
 /**
- * Prévient le membre par message privé, si le serveur et le membre l'acceptent.
- * N'échoue jamais : un MP impossible (MP fermés) retourne simplement `false`.
+ * Prévient le membre par message privé, si le serveur et le membre l'acceptent. Si le cas est déjà
+ * enregistré et que le serveur accepte les contestations, le message porte le bouton « Contester ».
+ * N'échoue jamais : un MP impossible (MP fermés) retourne simplement `null`.
  */
 export async function notifyTarget(
   context: ActionContext,
   type: CaseType,
   durationSeconds?: number,
-): Promise<boolean> {
-  if (context.target.bot) return false;
+  moderationCase?: ModerationCase,
+): Promise<Message | null> {
+  if (context.target.bot) return null;
   try {
     const [guildConfig, accepts] = await Promise.all([
       getGuildConfig(context.guild.id),
       acceptsDirectMessages(context.target.id),
     ]);
-    if (!guildConfig.dmOnSanction || !accepts) return false;
+    if (!guildConfig.dmOnSanction || !accepts) return null;
 
     const style = CASE_STYLES[type];
     const embed = baseEmbed(style.color)
@@ -95,10 +98,38 @@ export async function notifyTarget(
       embed.addFields({ name: 'Durée', value: formatDuration(durationSeconds) });
     }
 
-    await context.target.send({ embeds: [embed] });
-    return true;
+    const notice = moderationCase ? appealNotice(guildConfig, moderationCase) : null;
+    if (notice) embed.addFields({ name: 'Contestation', value: notice });
+    return await context.target.send({
+      embeds: [embed],
+      components: moderationCase ? appealComponents(guildConfig, moderationCase) : [],
+    });
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/**
+ * Ajoute le bouton « Contester » à un message privé envoyé avant l'enregistrement du cas (le
+ * bannissement : le message doit partir avant, tant que le bot partage un serveur avec le membre).
+ */
+async function offerAppeal(dm: Message | null, moderationCase: ModerationCase): Promise<void> {
+  if (!dm) return;
+  try {
+    const guildConfig = await getGuildConfig(moderationCase.guildId);
+    const notice = appealNotice(guildConfig, moderationCase);
+    if (!notice) return;
+    await dm.edit({
+      embeds: [
+        ...dm.embeds.map((embed) => ({
+          ...embed.toJSON(),
+          fields: [...(embed.fields ?? []), { name: 'Contestation', value: notice }],
+        })),
+      ],
+      components: appealComponents(guildConfig, moderationCase),
+    });
+  } catch (error) {
+    logger.debug({ err: error, caseId: moderationCase.id }, 'Bouton de contestation non ajouté');
   }
 }
 
@@ -107,7 +138,7 @@ export async function banUser(
   options: { durationSeconds?: number; deleteMessageSeconds?: number } = {},
 ): Promise<ActionResult> {
   // Le MP doit partir avant le bannissement : ensuite, le bot ne partage plus de serveur avec le membre.
-  const notified = await notifyTarget(context, 'BAN', options.durationSeconds);
+  const dm = await notifyTarget(context, 'BAN', options.durationSeconds);
   await context.guild.bans.create(context.target.id, {
     reason: auditReason(context.moderator.tag, context.reason),
     deleteMessageSeconds: options.deleteMessageSeconds ?? 0,
@@ -126,7 +157,8 @@ export async function banUser(
         }
       : {},
   );
-  return { moderationCase, notified };
+  await offerAppeal(dm, moderationCase);
+  return { moderationCase, notified: dm !== null };
 }
 
 export async function unbanUser(context: ActionContext): Promise<ActionResult> {
@@ -143,10 +175,10 @@ export async function kickMember(
   context: ActionContext,
   member: GuildMember,
 ): Promise<ActionResult> {
-  const notified = await notifyTarget(context, 'KICK');
+  const dm = await notifyTarget(context, 'KICK');
   await member.kick(auditReason(context.moderator.tag, context.reason));
   const moderationCase = await recordCase(context, 'KICK');
-  return { moderationCase, notified };
+  return { moderationCase, notified: dm !== null };
 }
 
 export async function timeoutMember(
@@ -159,8 +191,8 @@ export async function timeoutMember(
     duration: durationSeconds,
     expiresAt: new Date(Date.now() + durationSeconds * 1000),
   });
-  const notified = await notifyTarget(context, 'TIMEOUT', durationSeconds);
-  return { moderationCase, notified };
+  const dm = await notifyTarget(context, 'TIMEOUT', durationSeconds, moderationCase);
+  return { moderationCase, notified: dm !== null };
 }
 
 export async function removeTimeout(
@@ -192,7 +224,7 @@ export async function warnMember(context: ActionContext, member: GuildMember): P
     reason: context.reason,
     caseId: moderationCase.id,
   });
-  const notified = await notifyTarget(context, 'WARN');
+  const notified = (await notifyTarget(context, 'WARN', undefined, moderationCase)) !== null;
   const total = await countActiveWarnings(context.guild.id, member.id);
   // Import différé : le service de sanctions automatiques dépend lui-même de ce fichier.
   const { applyAutomaticSanction } = await import('./autosanction.service');

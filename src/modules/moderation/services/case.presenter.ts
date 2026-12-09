@@ -20,6 +20,7 @@ export const CASE_STYLES: Record<CaseType, CaseStyle> = {
   BAN: { label: 'Bannissement', verb: 'banni(e)', emoji: '🔨', color: Colors.error },
   UNBAN: { label: 'Débannissement', verb: 'débanni(e)', emoji: '🕊️', color: Colors.success },
   CLEAR_WARNINGS: { label: 'Avertissements effacés', verb: 'blanchi(e)', emoji: '🧹', color: Colors.info },
+  REVOKE_WARNING: { label: 'Avertissement annulé', verb: 'blanchi(e)', emoji: '↩️', color: Colors.info },
 };
 
 /** Embed détaillé d'un cas, utilisé pour la réponse au modérateur et pour le salon de logs. */

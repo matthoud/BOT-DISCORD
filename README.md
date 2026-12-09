@@ -30,26 +30,27 @@ Documentation complémentaire :
 8. [Déploiement sur Debian](#déploiement-sur-debian)
 9. [Mise à jour du bot](#mise-à-jour-du-bot)
 10. [Architecture](#architecture)
-11. [Module Niveaux](#module-niveaux)
-12. [Module Économie](#module-économie)
-13. [Module Suggestions](#module-suggestions)
-14. [Module Sondages](#module-sondages)
-15. [Module Événements](#module-événements)
-16. [Module Flux RSS](#module-flux-rss)
-17. [Module Gaming](#module-gaming)
-18. [Module Sécurité](#module-sécurité)
-19. [Ajouter une commande](#ajouter-une-commande)
-20. [Créer un module](#créer-un-module)
-21. [Permissions](#permissions)
-22. [Tests et qualité](#tests-et-qualité)
-23. [Dépannage](#dépannage)
+11. [Sanctions progressives et contestations](#sanctions-progressives-et-contestations)
+12. [Module Niveaux](#module-niveaux)
+13. [Module Économie](#module-économie)
+14. [Module Suggestions](#module-suggestions)
+15. [Module Sondages](#module-sondages)
+16. [Module Événements](#module-événements)
+17. [Module Flux RSS](#module-flux-rss)
+18. [Module Gaming](#module-gaming)
+19. [Module Sécurité](#module-sécurité)
+20. [Ajouter une commande](#ajouter-une-commande)
+21. [Créer un module](#créer-un-module)
+22. [Permissions](#permissions)
+23. [Tests et qualité](#tests-et-qualité)
+24. [Dépannage](#dépannage)
 
 ## Fonctionnalités
 
 | Module | Commandes |
 |---|---|
 | 🛠️ Administration | `/serverinfo` `/userinfo` `/avatar` `/role add\|remove\|info` `/clear` `/slowmode` `/lock` `/unlock` `/nick` `/announce` |
-| 🛡️ Modération | `/ban` `/unban` `/kick` `/timeout` `/untimeout` `/warn` `/warnings` `/clearwarnings` `/history` `/sanctions add\|remove\|list` |
+| 🛡️ Modération | `/ban` `/unban` `/kick` `/timeout` `/untimeout` `/warn` `/warnings` `/clearwarnings` `/history` `/sanctions add\|remove\|list\|preset\|validity\|appeals` |
 | 📜 Logs | `/logs setup\|test` |
 | 👋 Bienvenue | `/welcome setup` |
 | 🎉 Divertissement | `/8ball` `/coinflip` `/dice` `/meme` `/joke` `/ship` `/hug` `/slap` `/choose` |
@@ -95,7 +96,8 @@ Points notables :
   vérifiée pour le modérateur *et* pour le bot. `/ban` accepte une durée (`7j`, `12h`…) : le
   débannissement est alors automatique, même après un redémarrage.
 - **Sanctions automatiques** : `/sanctions add seuil:3 action:Exclusion temporaire duree:1h`
-  applique la sanction quand un membre atteint 3 avertissements actifs.
+  applique la sanction quand un membre atteint 3 avertissements actifs. Voir
+  [Sanctions progressives et contestations](#sanctions-progressives-et-contestations).
 - **Logs** : cinq catégories (membres, messages, salons, rôles, modération), un salon par catégorie.
 - **Bienvenue** : messages d'arrivée et de départ avec `{user}`, `{username}`, `{server}`,
   `{memberCount}`, rôle automatique, aperçu avant activation.
@@ -437,6 +439,10 @@ sont appelés par la commande, car ils dépendent de la cible.
   encore après un redémarrage. Exemple : les menus de `/logs setup`.
 - **Temporaires** : identifiants préfixés `tmp:`, gérés par un collecteur local (confirmation,
   pagination). Ils expirent d'eux-mêmes.
+- **En message privé** : toute interaction hors serveur est ignorée, sauf pour un composant qui
+  déclare `executeDirect` (le bouton « Contester »). Son `customId` commence par l'identifiant du
+  serveur : le cœur vérifie que le bot y est encore et que le module y est actif, et le gestionnaire
+  vérifie lui-même que l'utilisateur a le droit d'agir.
 
 ### Tâches périodiques
 
@@ -492,6 +498,7 @@ Les erreurs sont des `HttpError` dont le message, en français, peut être montr
 | `ModerationCase` | Chaque action de modération, numérotée par serveur |
 | `Warning` | Avertissements (actifs ou effacés), reliés à leur cas |
 | `SanctionRule` | Sanctions automatiques par seuil d'avertissements |
+| `SanctionAppeal` | Contestation d'une sanction par le membre (une par cas), et décision du staff |
 | `WelcomeConfig` | Configuration de la bienvenue |
 | `LoggingConfig` | Salon de logs par catégorie |
 | `CustomPermission` | Rôles autorisés ou refusés par commande |
@@ -522,6 +529,52 @@ Les erreurs sont des `HttpError` dont le message, en français, peut être montr
 Toutes les tables d'un serveur référencent `GuildConfig` (suppression en cascade). Les requêtes
 passent exclusivement par Prisma, avec des paramètres liés : aucune requête SQL n'est construite
 par concaténation.
+
+## Sanctions progressives et contestations
+
+**Échelle de sanctions.** `/sanctions add seuil:… action:… [duree]` associe une sanction à un
+nombre d'avertissements actifs. Actions possibles :
+
+| Action | Effet |
+|---|---|
+| Avertissement renforcé | message privé plus ferme : nombre d'avertissements et étape suivante |
+| Exclusion temporaire | durée obligatoire, 28 jours au plus |
+| Expulsion | — |
+| Bannissement | définitif, ou temporaire avec une durée (1 an au plus) |
+| Intervention du staff | aucune sanction : incident « important » et alerte du module Sécurité, note dans la réponse à `/warn` |
+
+`/sanctions preset` installe l'échelle type : rien de plus au 1er avertissement, avertissement
+renforcé au 2e, exclusion de 10 minutes au 3e, d'une heure au 4e, intervention du staff au 5e. Les
+seuils déjà réglés à ces niveaux ne sont remplacés qu'après confirmation. Avant toute sanction, le
+bot vérifie ses permissions et la hiérarchie des rôles : un membre hors de portée n'est pas
+sanctionné, et la réponse le signale. Si le module Sécurité est actif, chaque sanction automatique
+devient un incident « Sanction automatique ».
+
+**Validité des avertissements.** `/sanctions validity jours:30` : un avertissement ne compte plus
+pour les sanctions 30 jours après avoir été donné. Par défaut, il n'expire jamais. La durée
+s'applique aussi aux avertissements déjà donnés. Un avertissement expiré n'est ni supprimé ni
+modifié : il reste dans `/history`, et `/warnings` indique combien ont expiré. Remise à zéro :
+`/clearwarnings`.
+
+**Contestations.** `/sanctions appeals salon:#… [delai] [desactiver]` les active :
+1. Le message privé d'un avertissement, d'une exclusion temporaire ou d'un bannissement porte un
+   bouton « Contester », valable `delai` jours (14 par défaut). Une expulsion, déjà terminée, ne se
+   conteste pas.
+2. Le membre explique sa demande dans un formulaire (10 à 1 000 caractères). Une seule
+   contestation par sanction.
+3. La demande arrive dans le salon du staff avec « Accepter » et « Refuser » (permission
+   « Exclure temporairement des membres » ; « Bannir des membres » pour annuler un bannissement).
+   Un seul membre du staff tranche, même en cas de clics simultanés, et personne ne tranche sa
+   propre contestation.
+4. Acceptée, la sanction est annulée : avertissement désactivé (cas « Avertissement annulé »),
+   exclusion levée ou débannissement. Ce qui est déjà terminé n'est pas refait. Le membre est
+   prévenu de la décision par message privé si possible.
+
+Le bouton fonctionne en message privé, hors du serveur : un membre exclu ou banni ne peut plus y
+utiliser de commandes. Le bot vérifie à chaque étape que la personne est bien le membre
+sanctionné, que le délai court encore et que le module Modération est actif. Les messages privés
+de sanction doivent être activés (`/config dm-sanctions`). Si le salon du staff est inaccessible,
+la contestation n'est pas enregistrée et le membre est invité à réessayer.
 
 ## Module Niveaux
 

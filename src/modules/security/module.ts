@@ -8,6 +8,10 @@ import { automodGuard } from './services/automod/automod.service';
 import { releaseExpiredQuarantines } from './services/quarantine.service';
 import { processExpiredVerifications } from './services/verification.service';
 import { pruneVerifications } from '../../core/database/repositories/verification.repository';
+import { isModuleEnabled } from '../../core/database/repositories/module.repository';
+import { appEvents } from '../../core/events/bus';
+import { reportIncident } from './services/incidents.service';
+import { MODULE_ID } from './services/labels';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Durée de conservation des incidents de sécurité. */
@@ -24,6 +28,17 @@ const securityModule: BotModule = {
   init() {
     // Anti-spam, anti-lien et anti-mentions : chaque message est examiné une fois.
     registerMessageGuard('security:automod', automodGuard);
+    // Sanctions automatiques liées aux avertissements (module Modération) : un incident chacune.
+    appEvents.on('automaticSanction', async (event) => {
+      if (!(await isModuleEnabled(event.guild.id, MODULE_ID))) return;
+      await reportIncident(event.guild, {
+        type: 'AUTO_SANCTION',
+        severity: event.staff ? 'IMPORTANT' : 'WARNING',
+        userId: event.userId,
+        rule: `${event.warnings} avertissement(s) actif(s) → ${event.sanction}`,
+        action: event.outcome,
+      });
+    });
     scheduler.register({
       name: 'security:verification',
       intervalSeconds: 60,

@@ -16,6 +16,21 @@ export interface AppEvents {
    * l'enregistre comme un `/warn` (historique, message privé, sanctions automatiques).
    */
   automaticWarning: [payload: { member: GuildMember; reason: string }];
+  /**
+   * Le nombre d'avertissements d'un membre a déclenché une sanction automatique (`/sanctions`).
+   * Le module Sécurité, s'il est actif, en fait un incident (alerte au staff selon la gravité).
+   * `staff` est vrai quand la règle demande l'intervention du staff plutôt qu'une sanction.
+   */
+  automaticSanction: [
+    payload: {
+      guild: Guild;
+      userId: string;
+      warnings: number;
+      sanction: string;
+      outcome: string;
+      staff: boolean;
+    },
+  ];
 }
 
 class AppEventBus {

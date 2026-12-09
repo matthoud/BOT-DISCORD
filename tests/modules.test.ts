@@ -55,6 +55,9 @@ const OPEN_COMPONENTS = [
   'events:rsvp',
   // Bouton de vérification : destiné à tous les nouveaux membres.
   'security:verify',
+  // Contestation d'une sanction : bouton et formulaire en message privé, vérifiés par le gestionnaire.
+  'moderation:appeal',
+  'moderation:appeal-submit',
 ];
 
 const NAME_PATTERN = /^[\p{Ll}\p{N}_-]{1,32}$/u;

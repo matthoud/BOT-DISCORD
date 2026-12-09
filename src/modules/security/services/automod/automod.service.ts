@@ -191,7 +191,7 @@ async function enforce(
     );
     actions.push('sanction impossible (erreur Discord)');
   }
-  const excerpt = escapeMarkdown(message.content.replace(/\s+/gu, ' ').slice(0, 150));
+  const excerpt = escapeMarkdown(message.content.replace(/\s+/gu, ' ').slice(0, 100));
   await reportIncident(message.guild, {
     type: violation.incident ?? info.incident,
     severity: violation.detail.includes('@everyone') ? 'IMPORTANT' : info.severity,
@@ -200,7 +200,7 @@ async function enforce(
     action: actions.length > 0 ? actions.join(' ; ') : 'Aucune (observation)',
     observed: !removes,
     channelId: message.channelId,
-    details: excerpt ? `Extrait : « ${excerpt}${message.content.length > 150 ? '…' : ''} »` : '',
+    details: excerpt ? `Extrait : « ${excerpt}${message.content.length > 100 ? '…' : ''} »` : '',
   });
   return removes;
 }

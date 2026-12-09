@@ -55,6 +55,8 @@ function describeConfig(config: SecurityConfig): string {
   return [
     `**Salon des alertes** : ${config.alertChannelId ? `<#${config.alertChannelId}>` : 'aucun'}`,
     `**Gravité minimale des alertes** : ${SEVERITY_LABELS[config.alertMinSeverity].emoji} ${SEVERITY_LABELS[config.alertMinSeverity].name}`,
+    `**Rôle mentionné** : ${config.alertRoleId ? `<@&${config.alertRoleId}> à partir de « ${SEVERITY_LABELS[config.alertRoleMinSeverity].name} » (une mention toutes les 5 minutes au plus)` : 'aucun'}`,
+    `**Résumé quotidien** : ${config.summaryHour !== null ? `chaque jour à ${config.summaryHour} h (fuseau du serveur)` : 'désactivé'}`,
     `**Rôles exemptés** : ${list(config.exemptRoleIds, (id) => `<@&${id}>`)}`,
     `**Membres exemptés** : ${list(config.exemptUserIds, (id) => `<@${id}>`)}`,
     `**Salons ignorés** : ${list(config.ignoredChannelIds, (id) => `<#${id}>`)}`,
@@ -107,6 +109,32 @@ const command: Command = {
         )
         .addBooleanOption((option) =>
           option.setName('desactiver').setDescription('Ne plus publier aucune alerte'),
+        )
+        .addRoleOption((option) =>
+          option.setName('role').setDescription('Rôle du staff mentionné dans les alertes graves'),
+        )
+        .addStringOption((option) =>
+          option
+            .setName('role-gravite')
+            .setDescription(
+              'Gravité minimale pour mentionner le rôle (Incident important par défaut)',
+            )
+            .addChoices(
+              ...SEVERITIES.map((value) => ({ name: SEVERITY_LABELS[value].name, value })),
+            ),
+        )
+        .addBooleanOption((option) =>
+          option.setName('sans-role').setDescription('Ne plus mentionner de rôle'),
+        )
+        .addIntegerOption((option) =>
+          option
+            .setName('resume-heure')
+            .setDescription('Heure du résumé quotidien des incidents (0 à 23, fuseau du serveur)')
+            .setMinValue(0)
+            .setMaxValue(23),
+        )
+        .addBooleanOption((option) =>
+          option.setName('sans-resume').setDescription('Ne plus publier de résumé quotidien'),
         ),
     )
     .addSubcommand((sub) =>
@@ -208,16 +236,55 @@ const command: Command = {
       if (disable) data.alertChannelId = null;
       const severity = interaction.options.getString('gravite') as IncidentSeverity | null;
       if (severity) data.alertMinSeverity = severity;
-      if (Object.keys(data).length === 0)
-        throw new BotError('Indiquez un salon, une gravité ou « desactiver ».');
+
+      const role = interaction.options.getRole('role');
+      const withoutRole = interaction.options.getBoolean('sans-role') ?? false;
+      if (role && withoutRole) throw new BotError('Choisissez soit un rôle, soit « sans-role ».');
+      if (role) {
+        if (role.id === interaction.guild.id || role.managed)
+          throw new BotError('Choisissez un rôle du staff (ni @everyone, ni un rôle de bot).');
+        data.alertRoleId = role.id;
+      }
+      if (withoutRole) data.alertRoleId = null;
+      const roleSeverity = interaction.options.getString('role-gravite') as IncidentSeverity | null;
+      if (roleSeverity) data.alertRoleMinSeverity = roleSeverity;
+
+      const summaryHour = interaction.options.getInteger('resume-heure');
+      const withoutSummary = interaction.options.getBoolean('sans-resume') ?? false;
+      if (summaryHour !== null && withoutSummary)
+        throw new BotError('Choisissez soit une heure de résumé, soit « sans-resume ».');
+      if (summaryHour !== null) data.summaryHour = summaryHour;
+      if (withoutSummary) data.summaryHour = null;
+
+      if (Object.keys(data).length === 0) throw new BotError('Indiquez au moins un réglage.');
       const config = await updateSecurityConfig(guildId, data);
-      const warning =
+      const alertChannel = config.alertChannelId
+        ? interaction.guild.channels.cache.get(config.alertChannelId)
+        : undefined;
+      const me = interaction.guild.members.me;
+      const notes = [
         channel &&
         channel
           .permissionsFor(interaction.guild.roles.everyone)
           ?.has(PermissionFlagsBits.ViewChannel)
-          ? '\n⚠️ Ce salon est visible par tous les membres : réservez-le au staff.'
-          : '';
+          ? '⚠️ Ce salon est visible par tous les membres : réservez-le au staff.'
+          : null,
+        // Un rôle non mentionnable n'est notifié que si le bot a « Mentionner @everyone » : on prévient
+        // plutôt que de demander une permission de plus.
+        role &&
+        !role.mentionable &&
+        !(
+          alertChannel &&
+          me &&
+          alertChannel.permissionsFor(me).has(PermissionFlagsBits.MentionEveryone)
+        )
+          ? `⚠️ ${role} n'est pas mentionnable : activez « Permettre à tout le monde de @mentionner ce rôle » dans ses réglages, sinon la mention ne notifiera personne.`
+          : null,
+        (config.alertRoleId || config.summaryHour !== null) && !config.alertChannelId
+          ? "⚠️ Aucun salon d'alertes : choisissez-en un avec `salon`."
+          : null,
+      ].filter(Boolean);
+      const warning = notes.length > 0 ? `\n${notes.join('\n')}` : '';
       await interaction.reply({
         embeds: [successEmbed(`${describeConfig(config)}${warning}`)],
         flags: MessageFlags.Ephemeral,

@@ -49,9 +49,22 @@ export function takeAlertSlot(guildId: string, now = Date.now()): number | null 
   return held;
 }
 
+/** Délai minimal entre deux mentions du rôle du staff : un raid ne doit pas le notifier en boucle. */
+export const ROLE_MENTION_COOLDOWN_MS = 5 * 60_000;
+const lastMentions = new Map<string, number>();
+
+/** Vrai si le rôle du staff peut être mentionné maintenant (et note la mention). */
+export function takeMentionSlot(guildId: string, now = Date.now()): boolean {
+  const last = lastMentions.get(guildId);
+  if (last !== undefined && now - last < ROLE_MENTION_COOLDOWN_MS) return false;
+  lastMentions.set(guildId, now);
+  return true;
+}
+
 /** Réservé aux tests. */
 export function resetAlertWindows(): void {
   windows.clear();
+  lastMentions.clear();
 }
 
 /** Présentation d'un incident : l'essentiel pour agir, sans donnée personnelle superflue. */
@@ -128,17 +141,32 @@ export function buildIncidentButtons(
 export function buildAlertMessage(
   incident: SecurityIncident,
   heldBefore = 0,
+  mentionRoleId: string | null = null,
 ): MessageCreateOptions {
+  const lines = [
+    mentionRoleId ? `<@&${mentionRoleId}>` : null,
+    heldBefore > 0
+      ? `-# ${heldBefore} alerte(s) précédente(s) non publiée(s) (limite atteinte) : voir \`/security incidents\`.`
+      : null,
+  ].filter(Boolean);
   return {
-    content:
-      heldBefore > 0
-        ? `-# ${heldBefore} alerte(s) précédente(s) non publiée(s) (limite atteinte) : voir \`/security incidents\`.`
-        : undefined,
+    content: lines.length > 0 ? lines.join('\n') : undefined,
     embeds: [buildIncidentEmbed(incident)],
     components: buildIncidentButtons(incident),
-    // Une alerte n'envoie jamais de notification à un membre ou à un rôle.
-    allowedMentions: { parse: [] },
+    // Seul le rôle du staff choisi peut être notifié, jamais le membre concerné ni @everyone.
+    allowedMentions: mentionRoleId ? { parse: [], roles: [mentionRoleId] } : { parse: [] },
   };
+}
+
+/** Rôle à mentionner pour cet incident, selon la gravité choisie et le délai entre deux mentions. */
+export function roleToMention(
+  config: Pick<SecurityConfig, 'guildId' | 'alertRoleId' | 'alertRoleMinSeverity'>,
+  incident: Pick<SecurityIncident, 'severity'>,
+  now = Date.now(),
+): string | null {
+  if (!config.alertRoleId || !isAtLeast(incident.severity, config.alertRoleMinSeverity))
+    return null;
+  return takeMentionSlot(config.guildId, now) ? config.alertRoleId : null;
 }
 
 /** Salon d'alertes utilisable, ou une raison lisible. */
@@ -178,7 +206,7 @@ export async function publishAlert(
   const held = takeAlertSlot(guild.id);
   if (held === null) return false;
   try {
-    await resolved.channel.send(buildAlertMessage(incident, held));
+    await resolved.channel.send(buildAlertMessage(incident, held, roleToMention(config, incident)));
     return true;
   } catch (error) {
     logger.warn(

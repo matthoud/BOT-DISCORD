@@ -4,6 +4,10 @@ import { prisma } from '../../src/core/database/prisma';
 import * as repo from '../../src/core/database/repositories/security.repository';
 import { ALERTS_PER_MINUTE, resetAlertWindows } from '../../src/modules/security/services/alerts';
 import { reportIncident } from '../../src/modules/security/services/incidents.service';
+import * as moduleRepo from '../../src/core/database/repositories/module.repository';
+import * as guildRepo from '../../src/core/database/repositories/guild.repository';
+import type { Client } from 'discord.js';
+import { publishDueSummaries } from '../../src/modules/security/services/summary.service';
 import { fakeClient, resetDatabase, settle } from './helpers';
 
 const A = '610000000000000001';
@@ -108,5 +112,94 @@ describe('incidents de sécurité', () => {
     await prisma.guildConfig.delete({ where: { guildId: A } });
     expect(await prisma.securityIncident.count({ where: { guildId: A } })).toBe(0);
     expect(await prisma.securityConfig.count({ where: { guildId: A } })).toBe(0);
+  });
+});
+
+describe('notifications du staff', () => {
+  const N = '610000000000000010';
+
+  it('filtre aussi par type et par texte de la règle', async () => {
+    await repo.createIncident({
+      ...base,
+      guildId: N,
+      type: 'DANGEROUS_LINK',
+      rule: 'Phishing (imitation) : disc0rd.gift',
+    });
+    await repo.createIncident({ ...base, guildId: N, type: 'SPAM', rule: 'Flood : 20 lignes' });
+    await repo.createIncident({
+      ...base,
+      guildId: N,
+      type: 'SPAM',
+      rule: "Messages trop rapides : 8 en 5 s ; ' OR 1=1 --",
+    });
+    expect(await repo.countIncidents(N, { type: 'SPAM' })).toBe(2);
+    expect(await repo.countIncidents(N, { rule: 'PHISHING' })).toBe(1);
+    expect(await repo.countIncidents(N, { type: 'SPAM', rule: 'flood' })).toBe(1);
+    // Le texte saisi est une valeur, jamais du SQL.
+    expect(await repo.countIncidents(N, { rule: "' OR 1=1 --" })).toBe(1);
+    // Les jokers de LIKE sont cherchés tels quels.
+    expect(await repo.countIncidents(N, { rule: '%' })).toBe(0);
+    expect(await repo.countIncidents(N, { rule: '_' })).toBe(0);
+    await repo.createIncident({ ...base, guildId: N, type: 'OTHER', rule: 'Taux 100% atteint' });
+    expect(await repo.countIncidents(N, { rule: '100%' })).toBe(1);
+    expect((await repo.countIncidentsByType(N, new Date(0)))[0]).toEqual({
+      type: 'SPAM',
+      count: 2,
+    });
+  });
+
+  it('mentionne le rôle du staff pour une alerte grave, une fois toutes les 5 minutes', async () => {
+    resetAlertWindows();
+    const G = '610000000000000011';
+    const { client, sent } = fakeClient([G], ['alertes']);
+    const guild = client.guilds.cache.get(G) as Guild;
+    await repo.updateSecurityConfig(G, {
+      alertChannelId: 'alertes',
+      alertMinSeverity: 'WARNING',
+      alertRoleId: 'staff',
+      alertRoleMinSeverity: 'IMPORTANT',
+    });
+    await reportIncident(guild, { ...base, severity: 'WARNING' });
+    await reportIncident(guild, { ...base, severity: 'CRITICAL' });
+    await reportIncident(guild, { ...base, severity: 'CRITICAL' });
+    expect(sent.map((message) => message.payload.allowedMentions)).toEqual([
+      { parse: [] },
+      { parse: [], roles: ['staff'] },
+      { parse: [] },
+    ]);
+  });
+
+  it('publie le résumé quotidien une seule fois, à l’heure locale du serveur', async () => {
+    const G = '610000000000000012';
+    const { client, sent } = fakeClient([G], ['alertes']);
+    moduleRepo.registerModuleDefaults([{ id: 'security', defaultEnabled: false }]);
+    await moduleRepo.setModuleEnabled(G, 'security', true);
+    await guildRepo.updateGuildConfig(G, { timezone: 'Europe/Paris' });
+    await repo.updateSecurityConfig(G, { alertChannelId: 'alertes', summaryHour: 9 });
+    await repo.createIncident({ ...base, guildId: G, severity: 'CRITICAL' });
+
+    // 07:30 UTC = 08:30 à Paris : trop tôt.
+    expect(
+      await publishDueSummaries(client as unknown as Client, new Date('2026-12-10T07:30:00Z')),
+    ).toBe(0);
+    const at = new Date('2026-12-10T08:05:00Z');
+    const results = await Promise.all([
+      publishDueSummaries(client as unknown as Client, at),
+      publishDueSummaries(client as unknown as Client, at),
+    ]);
+    expect(results.reduce((a, b) => a + b, 0)).toBe(1);
+    const summaries = sent.filter((message) => message.guildId === G);
+    expect(summaries).toHaveLength(1);
+    expect(JSON.stringify(summaries[0]?.payload.embeds)).toContain('Incident critique');
+    // Le lendemain, un nouveau résumé.
+    expect(
+      await publishDueSummaries(client as unknown as Client, new Date('2026-12-11T08:05:00Z')),
+    ).toBe(1);
+
+    // Module désactivé : plus de résumé.
+    await moduleRepo.setModuleEnabled(G, 'security', false);
+    expect(
+      await publishDueSummaries(client as unknown as Client, new Date('2026-12-12T08:05:00Z')),
+    ).toBe(0);
   });
 });

@@ -804,6 +804,14 @@ model SecurityConfig {
   alertChannelId             String?
   /// Gravité minimale d'un incident pour publier une alerte.
   alertMinSeverity           IncidentSeverity @default(WARNING)
+  /// Rôle du staff mentionné dans les alertes graves ; vide = aucune mention.
+  alertRoleId                String?
+  /// Gravité minimale d'une alerte pour mentionner le rôle.
+  alertRoleMinSeverity       IncidentSeverity @default(IMPORTANT)
+  /// Heure locale (fuseau du serveur) du résumé quotidien des incidents ; vide = aucun résumé.
+  summaryHour                Int?
+  /// Dernier jour (AAAA-MM-JJ, fuseau du serveur) où le résumé a été publié.
+  summaryLastDate            String?
   /// Membres et rôles jamais visés par les protections automatiques (en plus des administrateurs).
   exemptUserIds              String[]         @default([])
   exemptRoleIds              String[]         @default([])

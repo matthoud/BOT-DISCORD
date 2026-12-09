@@ -950,16 +950,29 @@ membre concerné, gravité, règle déclenchée, action appliquée, statut de tr
 | Commande | Effet |
 |---|---|
 | `/security status` | Salon d'alertes, incidents des dernières 24 heures et 7 jours par gravité, incidents à traiter, exemptions |
-| `/security incidents [gravite] [membre] [periode] [statut]` | Liste filtrée et paginée |
+| `/security incidents [gravite] [membre] [periode] [statut] [type] [regle]` | Liste filtrée et paginée (`regle` : texte cherché dans la règle déclenchée, par exemple « Phishing ») |
 | `/security incident numero:…` | Détail, avec boutons « Marquer comme traité », « Fausse alerte », « Rouvrir » |
 
 **Alertes au staff.** `/security-admin alerts salon:… [gravite]` choisit le salon (réservez-le au
 staff) et la gravité minimale publiée : Information, Avertissement (par défaut), Incident important
-ou Incident critique. Une alerte ne mentionne jamais personne et ne contient que l'utile : numéro,
-type, gravité, membre (mention et identifiant), salon, règle et action. Pour ne pas noyer le salon
-pendant un raid, 10 alertes au plus partent par minute ; les suivantes restent consultables avec
-`/security incidents`, et la prochaine alerte publiée en indique le nombre.
-`/security-admin test-alert` publie une alerte d'essai.
+ou Incident critique. Une alerte ne contient que l'utile : numéro, type, gravité, membre (mention et
+identifiant, sans notification), salon, règle, action et, pour un message retiré, un extrait de
+100 caractères au plus. Pour ne pas noyer le salon pendant un raid, 10 alertes au plus partent par
+minute ; les suivantes restent consultables avec `/security incidents`, et la prochaine alerte
+publiée en indique le nombre. `/security-admin test-alert` publie une alerte d'essai.
+
+**Rôle du staff.** `/security-admin alerts role:@Staff [role-gravite]` fait mentionner ce rôle dans
+les alertes à partir d'une gravité (Incident important par défaut) ; `sans-role:True` l'arrête. La
+mention part au plus une fois toutes les 5 minutes par serveur : pendant un raid, le staff est
+prévenu une fois, pas cinquante. Seul ce rôle peut être notifié, jamais le membre concerné ni
+@everyone. Le rôle doit être mentionnable (réglage du rôle) ; le bot le signale sinon, plutôt que
+de demander une permission de plus.
+
+**Résumé quotidien.** `/security-admin alerts resume-heure:9` publie chaque jour à 9 h (fuseau du
+serveur, `/config timezone`) un résumé des dernières 24 heures dans le salon d'alertes : incidents
+par gravité, types les plus fréquents, incidents à traiter. Il ne part qu'une fois par jour, même
+après un redémarrage ; si l'heure est déjà passée, le premier résumé part dans les 5 minutes.
+`sans-resume:True` l'arrête.
 
 **Exemptions.** `/security-admin exempt-add` et `exempt-remove` (un rôle, un membre ou un salon,
 25 par liste) excluent des protections automatiques ; un salon ignoré l'est avec ses fils.

@@ -1,5 +1,5 @@
 import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
-import type { IncidentSeverity, IncidentStatus, SecurityLevel } from '@prisma/client';
+import type { IncidentSeverity, IncidentStatus, IncidentType, SecurityLevel } from '@prisma/client';
 import {
   countIncidents,
   countIncidentsBySeverity,
@@ -77,6 +77,23 @@ const command: Command = {
                 ([value, name]) => ({ name, value }),
               ),
             ),
+        )
+        .addStringOption((option) =>
+          option
+            .setName('type')
+            .setDescription("Type d'incident")
+            .addChoices(
+              ...(Object.entries(TYPE_LABELS) as [IncidentType, string][]).map(([value, name]) => ({
+                name,
+                value,
+              })),
+            ),
+        )
+        .addStringOption((option) =>
+          option
+            .setName('regle')
+            .setDescription('Texte de la règle déclenchée, par exemple « Phishing »')
+            .setMaxLength(100),
         ),
     )
     .addSubcommand((sub) =>
@@ -292,6 +309,10 @@ const command: Command = {
     if (period) filters.since = new Date(Date.now() - Number(period) * DAY_MS);
     const status = interaction.options.getString('statut') as IncidentStatus | null;
     if (status) filters.status = status;
+    const type = interaction.options.getString('type') as IncidentType | null;
+    if (type) filters.type = type;
+    const rule = interaction.options.getString('regle')?.trim();
+    if (rule) filters.rule = rule;
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const total = await countIncidents(guildId, filters);

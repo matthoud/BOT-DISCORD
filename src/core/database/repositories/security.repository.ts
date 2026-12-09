@@ -129,6 +129,9 @@ export interface IncidentFilters {
   userId?: string;
   since?: Date;
   status?: IncidentStatus;
+  type?: IncidentType;
+  /** Texte cherché dans la règle déclenchée (sans tenir compte des majuscules). */
+  rule?: string;
 }
 
 function incidentWhere(
@@ -141,6 +144,17 @@ function incidentWhere(
     ...(filters.userId ? { userId: filters.userId } : {}),
     ...(filters.since ? { createdAt: { gte: filters.since } } : {}),
     ...(filters.status ? { status: filters.status } : {}),
+    ...(filters.type ? { type: filters.type } : {}),
+    // `contains` est paramétré par Prisma (jamais interprété comme du SQL), mais il laisse passer
+    // les jokers de LIKE : « % » et « _ » sont échappés pour être cherchés tels quels.
+    ...(filters.rule
+      ? {
+          rule: {
+            contains: filters.rule.replace(/[\\%_]/gu, (char) => `\\${char}`),
+            mode: 'insensitive' as const,
+          },
+        }
+      : {}),
   };
 }
 
@@ -472,4 +486,41 @@ export async function removeBannedTerm(guildId: string, term: string): Promise<b
   const { count } = await prisma.securityBannedTerm.deleteMany({ where: { guildId, term } });
   termsCache.delete(guildId);
   return count > 0;
+}
+
+/* ------------------------------------------------------- Résumé quotidien */
+
+/** Serveurs ayant demandé un résumé quotidien et disposant d'un salon d'alertes. */
+export async function listSummaryConfigs(): Promise<SecurityConfig[]> {
+  return prisma.securityConfig.findMany({
+    where: { summaryHour: { not: null }, alertChannelId: { not: null } },
+  });
+}
+
+/**
+ * Réserve le résumé du jour (date locale du serveur). Atomique : un seul envoi par jour, même si
+ * la tâche tourne deux fois en même temps. Faux si le résumé du jour est déjà parti.
+ */
+export async function claimDailySummary(guildId: string, day: string): Promise<boolean> {
+  const { count } = await prisma.securityConfig.updateMany({
+    where: { guildId, OR: [{ summaryLastDate: null }, { summaryLastDate: { not: day } }] },
+    data: { summaryLastDate: day },
+  });
+  if (count > 0) configCache.delete(guildId);
+  return count > 0;
+}
+
+/** Nombre d'incidents par type depuis une date, du plus fréquent au moins fréquent. */
+export async function countIncidentsByType(
+  guildId: string,
+  since: Date,
+): Promise<{ type: IncidentType; count: number }[]> {
+  const rows = await prisma.securityIncident.groupBy({
+    by: ['type'],
+    where: { guildId, createdAt: { gte: since } },
+    _count: { _all: true },
+  });
+  return rows
+    .map((row) => ({ type: row.type, count: row._count._all }))
+    .sort((a, b) => b.count - a.count);
 }

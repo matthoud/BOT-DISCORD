@@ -7,6 +7,7 @@ import { processSecurityLevels } from './services/antiraid.service';
 import { automodGuard } from './services/automod/automod.service';
 import { releaseExpiredQuarantines } from './services/quarantine.service';
 import { processExpiredVerifications } from './services/verification.service';
+import { publishDueSummaries } from './services/summary.service';
 import { pruneVerifications } from '../../core/database/repositories/verification.repository';
 import { isModuleEnabled } from '../../core/database/repositories/module.repository';
 import { appEvents } from '../../core/events/bus';
@@ -53,6 +54,14 @@ const securityModule: BotModule = {
       name: 'security:quarantine',
       intervalSeconds: 60,
       run: ({ client }) => releaseExpiredQuarantines(client),
+    });
+    // Résumé quotidien des incidents, à l'heure choisie par chaque serveur.
+    scheduler.register({
+      name: 'security:summary',
+      intervalSeconds: 300,
+      run: async ({ client }) => {
+        await publishDueSummaries(client);
+      },
     });
     scheduler.register({
       name: 'security:prune',

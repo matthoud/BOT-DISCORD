@@ -1196,7 +1196,7 @@ Résumé de la sécurité du serveur.
 
 Liste les incidents de sécurité, du plus récent au plus ancien.
 
-`/security incidents [gravite] [membre] [periode] [statut]`
+`/security incidents [gravite] [membre] [periode] [statut] [type] [regle]`
 
 | Option | Type | Description |
 |---|---|---|
@@ -1204,6 +1204,8 @@ Liste les incidents de sécurité, du plus récent au plus ancien.
 | `membre` | membre | Membre concerné |
 | `periode` | texte | Période — choix : Dernières 24 heures, 7 derniers jours, 30 derniers jours |
 | `statut` | texte | Statut de traitement — choix : 🔴 À traiter, ✅ Traité, ⚪ Fausse alerte |
+| `type` | texte | Type d'incident — choix : Raid, Spam, Lien dangereux, Mentions abusives, Contournement des règles, Compte récent, Vérification, Quarantaine, Sanction automatique, Comportement suspect, Contenu interdit, Autre |
+| `regle` | texte, 100 caractères max. | Texte de la règle déclenchée, par exemple « Phishing » |
 
 #### /security incident
 
@@ -1261,13 +1263,18 @@ Affiche la configuration de la sécurité.
 
 Choisit le salon et la gravité minimale des alertes au staff.
 
-`/security-admin alerts [salon] [gravite] [desactiver]`
+`/security-admin alerts [salon] [gravite] [desactiver] [role] [role-gravite] [sans-role] [resume-heure] [sans-resume]`
 
 | Option | Type | Description |
 |---|---|---|
 | `salon` | salon | Salon des alertes (réservé au staff) |
 | `gravite` | texte | Gravité minimale publiée — choix : Information, Avertissement, Incident important, Incident critique |
 | `desactiver` | oui / non | Ne plus publier aucune alerte |
+| `role` | rôle | Rôle du staff mentionné dans les alertes graves |
+| `role-gravite` | texte | Gravité minimale pour mentionner le rôle (Incident important par défaut) — choix : Information, Avertissement, Incident important, Incident critique |
+| `sans-role` | oui / non | Ne plus mentionner de rôle |
+| `resume-heure` | nombre entier, min. 0, max. 23 | Heure du résumé quotidien des incidents (0 à 23, fuseau du serveur) |
+| `sans-resume` | oui / non | Ne plus publier de résumé quotidien |
 
 #### /security-admin exempt-add
 

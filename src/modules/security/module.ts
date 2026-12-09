@@ -2,6 +2,7 @@ import { pruneIncidents } from '../../core/database/repositories/security.reposi
 import { logger } from '../../core/logger';
 import { scheduler } from '../../core/scheduler';
 import type { BotModule } from '../../types';
+import { processSecurityLevels } from './services/antiraid.service';
 import { releaseExpiredQuarantines } from './services/quarantine.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -17,6 +18,11 @@ const securityModule: BotModule = {
   // Aucune protection ne s'applique sans décision d'un administrateur : `/module enable`.
   defaultEnabled: false,
   init() {
+    scheduler.register({
+      name: 'security:raid',
+      intervalSeconds: 30,
+      run: ({ client }) => processSecurityLevels(client),
+    });
     scheduler.register({
       name: 'security:quarantine',
       intervalSeconds: 60,

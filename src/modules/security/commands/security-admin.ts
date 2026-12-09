@@ -18,6 +18,15 @@ import type { Command } from '../../../types';
 import { assertMemberCanAccess } from '../../../utils/interaction';
 import { buildIncidentEmbed, resolveAlertChannel } from '../services/alerts';
 import { setupQuarantine } from '../services/quarantine.setup';
+import {
+  antiraidOptions,
+  describeRaidConfig,
+  handleAntiraid,
+  handleNewAccounts,
+  handleRaidChannel,
+  newAccountOptions,
+  raidChannelOptions,
+} from '../services/antiraid.config';
 import { SEVERITIES, SEVERITY_LABELS } from '../services/labels';
 
 /** Taille maximale de chaque liste d'exemptions. */
@@ -120,7 +129,11 @@ const command: Command = {
             )
             .addChannelTypes(ChannelType.GuildText),
         ),
-    ),
+    )
+    .addSubcommand((sub) => antiraidOptions(sub))
+    .addSubcommand((sub) => raidChannelOptions(sub, true))
+    .addSubcommand((sub) => raidChannelOptions(sub, false))
+    .addSubcommand((sub) => newAccountOptions(sub)),
   userPermissions: [PermissionFlagsBits.ManageGuild],
   cooldown: 3,
 
@@ -133,7 +146,12 @@ const command: Command = {
         embeds: [
           baseEmbed()
             .setTitle('🔒 Configuration de la sécurité')
-            .setDescription(describeConfig(await getSecurityConfig(guildId))),
+            .setDescription(
+              await (async () => {
+                const config = await getSecurityConfig(guildId);
+                return `${describeConfig(config)}\n\n${describeRaidConfig(config)}`;
+              })(),
+            ),
         ],
         flags: MessageFlags.Ephemeral,
         allowedMentions: { parse: [] },
@@ -207,6 +225,10 @@ const command: Command = {
     }
 
     if (subcommand === 'quarantine-setup') return setupQuarantine(interaction);
+    if (subcommand === 'antiraid') return handleAntiraid(interaction);
+    if (subcommand === 'raid-channel-add') return handleRaidChannel(interaction, true);
+    if (subcommand === 'raid-channel-remove') return handleRaidChannel(interaction, false);
+    if (subcommand === 'new-accounts') return handleNewAccounts(interaction);
 
     // Exemptions.
     const add = subcommand === 'exempt-add';

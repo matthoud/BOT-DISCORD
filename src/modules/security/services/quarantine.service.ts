@@ -179,6 +179,7 @@ export async function quarantineMember(request: QuarantineRequest): Promise<Quar
     expiresAt: request.durationSeconds
       ? new Date(Date.now() + request.durationSeconds * 1000)
       : null,
+    rule: moderator ? null : (request.rule ?? null),
   });
 
   try {

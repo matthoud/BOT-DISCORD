@@ -1187,6 +1187,26 @@ Affiche le détail d'un incident et permet de le traiter.
 |---|---|---|
 | `numero` | nombre entier, obligatoire, min. 1 | Numéro de l'incident |
 
+#### /security raid-start
+
+Passe le serveur à un niveau de sécurité élevé (actions anti-raid configurées).
+
+`/security raid-start niveau`
+
+| Option | Type | Description |
+|---|---|---|
+| `niveau` | texte, obligatoire | Niveau à appliquer — choix : 🟡 Vigilance, 🟠 Alerte, 🔴 Verrouillage |
+
+#### /security raid-end
+
+Revient au niveau normal et restaure les salons verrouillés.
+
+`/security raid-end [lever-quarantaines]`
+
+| Option | Type | Description |
+|---|---|---|
+| `lever-quarantaines` | oui / non | Lever aussi les quarantaines posées par l’anti-raid (non par défaut) |
+
 ### /security-admin
 
 Configure la sécurité du serveur.
@@ -1251,6 +1271,55 @@ Prépare la quarantaine : rôle, interdiction d’accès aux salons, salon de co
 |---|---|---|
 | `role` | rôle | Rôle de quarantaine existant (créé automatiquement si vide) |
 | `salon` | salon | Salon où les membres en quarantaine peuvent écrire au staff (facultatif) |
+
+#### /security-admin antiraid
+
+Règle la détection des raids et les actions automatiques (rien n’agit par défaut).
+
+`/security-admin antiraid [actif] [seuil] [fenetre] [comptes-recents] [quarantaine-arrivants] [mode-lent] [verrouiller] [fin-auto]`
+
+| Option | Type | Description |
+|---|---|---|
+| `actif` | oui / non | Activer la détection des raids |
+| `seuil` | nombre entier, min. 2, max. 500 | Arrivées déclenchant l’alerte (le double : verrouillage) |
+| `fenetre` | nombre entier, min. 5, max. 3600 | Fenêtre d’observation, en secondes |
+| `comptes-recents` | nombre entier, min. 0, max. 500 | Arrivées de comptes récents déclenchant l’alerte (0 : critère ignoré) |
+| `quarantaine-arrivants` | oui / non | Mettre en quarantaine les arrivants pendant une alerte |
+| `mode-lent` | nombre entier, min. 0, max. 21600 | Mode lent des salons protégés pendant un verrouillage, en secondes (0 : aucun) |
+| `verrouiller` | oui / non | Bloquer l’écriture dans les salons protégés pendant un verrouillage |
+| `fin-auto` | nombre entier, min. 0, max. 1440 | Retour à la normale après ce calme, en minutes (0 : fin manuelle) |
+
+#### /security-admin raid-channel-add
+
+Ajoute un salon protégé (mode lent et verrouillage pendant un raid).
+
+`/security-admin raid-channel-add salon`
+
+| Option | Type | Description |
+|---|---|---|
+| `salon` | salon, obligatoire | Salon |
+
+#### /security-admin raid-channel-remove
+
+Retire un salon protégé.
+
+`/security-admin raid-channel-remove salon`
+
+| Option | Type | Description |
+|---|---|---|
+| `salon` | salon, obligatoire | Salon |
+
+#### /security-admin new-accounts
+
+Règle le traitement des comptes Discord récents (jamais de bannissement).
+
+`/security-admin new-accounts [age-min] [alerte] [quarantaine]`
+
+| Option | Type | Description |
+|---|---|---|
+| `age-min` | nombre entier, min. 0, max. 365 | Âge en jours en dessous duquel un compte est récent (0 : désactivé) |
+| `alerte` | texte | Signaler au staff — choix : À partir du risque faible, À partir du risque moyen, À partir du risque élevé, Jamais |
+| `quarantaine` | texte | Mettre en quarantaine — choix : À partir du risque faible, À partir du risque moyen, À partir du risque élevé, Jamais |
 
 ## 💡 Suggestions *(à activer)*
 

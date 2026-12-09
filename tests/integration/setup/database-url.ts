@@ -6,7 +6,7 @@ export function testDatabaseUrl(): string {
   const raw = process.env.TEST_DATABASE_URL;
   if (!raw) {
     throw new Error(
-      'TEST_DATABASE_URL est absent. Exemple : TEST_DATABASE_URL=postgresql://bot_test:bot_test@127.0.0.1:55432/bot_test ' +
+      'TEST_DATABASE_URL est absent. Exemple : TEST_DATABASE_URL=postgresql://bot_test:bot_test@127.0.0.1:15432/bot_test ' +
         '(base fournie par `docker compose --profile test up -d db-test`).',
     );
   }

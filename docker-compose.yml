@@ -31,7 +31,7 @@ services:
     tmpfs:
       - /var/lib/postgresql/data
     ports:
-      - '127.0.0.1:55432:5432'
+      - '127.0.0.1:15432:5432'
 
   bot:
     build: .

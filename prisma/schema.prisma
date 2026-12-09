@@ -64,6 +64,7 @@ model GuildConfig {
   securityConfig      SecurityConfig?
   securityIncidents   SecurityIncident[]
   quarantineRecords   QuarantineRecord[]
+  raidSnapshots       RaidChannelSnapshot[]
 }
 
 /// Préférences propres à un utilisateur (indépendantes des serveurs).
@@ -772,23 +773,49 @@ enum IncidentStatus {
 
 /// Réglages communs des protections de sécurité d'un serveur.
 model SecurityConfig {
-  guildId             String           @id
+  guildId                    String           @id
   /// Salon des alertes de sécurité ; vide = aucune alerte publiée.
-  alertChannelId      String?
+  alertChannelId             String?
   /// Gravité minimale d'un incident pour publier une alerte.
-  alertMinSeverity    IncidentSeverity @default(WARNING)
+  alertMinSeverity           IncidentSeverity @default(WARNING)
   /// Membres et rôles jamais visés par les protections automatiques (en plus des administrateurs).
-  exemptUserIds       String[]         @default([])
-  exemptRoleIds       String[]         @default([])
+  exemptUserIds              String[]         @default([])
+  exemptRoleIds              String[]         @default([])
   /// Salons où les protections automatiques ne s'appliquent pas.
-  ignoredChannelIds   String[]         @default([])
+  ignoredChannelIds          String[]         @default([])
   /// Rôle attribué aux membres en quarantaine.
-  quarantineRoleId    String?
+  quarantineRoleId           String?
   /// Salon où les membres en quarantaine peuvent encore écrire au staff (facultatif).
-  quarantineChannelId String?
+  quarantineChannelId        String?
+  /// Niveau de sécurité actuel (anti-raid).
+  level                      SecurityLevel    @default(NORMAL)
+  levelSince                 DateTime?
+  /// Fin automatique du niveau atteint, repoussée à chaque nouvelle arrivée suspecte ; vide = fin manuelle.
+  levelUntil                 DateTime?
+  antiRaidEnabled            Boolean          @default(false)
+  /// Arrivées sur la fenêtre déclenchant l'alerte (le double déclenche le verrouillage).
+  raidJoinThreshold          Int              @default(10)
+  raidJoinWindowSeconds      Int              @default(30)
+  /// Arrivées de comptes récents sur la fenêtre déclenchant l'alerte ; 0 = critère ignoré.
+  raidRecentAccountThreshold Int              @default(5)
+  /// Mettre en quarantaine les arrivants pendant une alerte ou un verrouillage.
+  raidQuarantineNewcomers    Boolean          @default(false)
+  /// Mode lent appliqué aux salons protégés pendant un verrouillage ; 0 = aucun.
+  raidSlowmodeSeconds        Int              @default(0)
+  /// Interdire l'écriture à @everyone dans les salons protégés pendant un verrouillage.
+  raidLockChannels           Boolean          @default(false)
+  raidProtectedChannelIds    String[]         @default([])
+  /// Retour automatique au niveau normal après ce délai sans arrivée suspecte ; 0 = fin manuelle.
+  raidAutoEndMinutes         Int              @default(30)
+  /// Âge en dessous duquel un compte est considéré comme récent.
+  newAccountMinDays          Int              @default(7)
+  /// Risque à partir duquel un compte récent est signalé au staff ; vide = jamais.
+  newAccountAlertRisk        AccountRisk?
+  /// Risque à partir duquel un compte récent est mis en quarantaine ; vide = jamais.
+  newAccountQuarantineRisk   AccountRisk?
   /// Compteur servant à numéroter les incidents du serveur.
-  incidentCounter     Int              @default(0)
-  updatedAt           DateTime         @updatedAt
+  incidentCounter            Int              @default(0)
+  updatedAt                  DateTime         @updatedAt
 
   guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
 }
@@ -834,6 +861,8 @@ model QuarantineRecord {
   /// Auteur de la mise en quarantaine ; vide = protection automatique.
   moderatorId    String?
   reason         String
+  /// Protection automatique à l'origine de la quarantaine (anti-raid, comptes récents…) ; vide = manuelle.
+  rule           String?
   /// Rôles retirés au membre, rendus à la levée de la quarantaine.
   removedRoleIds String[]  @default([])
   createdAt      DateTime  @default(now())
@@ -849,4 +878,35 @@ model QuarantineRecord {
   @@index([guildId, userId])
   @@index([guildId, releasedAt])
   @@index([releasedAt, expiresAt])
+}
+
+/// Niveau de sécurité d'un serveur face aux raids.
+enum SecurityLevel {
+  NORMAL
+  VIGILANCE
+  ALERT
+  LOCKDOWN
+}
+
+/// Risque estimé d'un nouveau compte.
+enum AccountRisk {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+/// État d'un salon avant le verrouillage anti-raid, pour le restaurer exactement ensuite.
+model RaidChannelSnapshot {
+  id               Int      @id @default(autoincrement())
+  guildId          String
+  channelId        String
+  /// Mode lent d'origine ; vide = inchangé.
+  previousSlowmode Int?
+  /// Permissions d'écriture d'origine de @everyone (JSON : permission → true, false ou null) ; vide = inchangées.
+  previousLock     String?
+  createdAt        DateTime @default(now())
+
+  guild GuildConfig @relation(fields: [guildId], references: [guildId], onDelete: Cascade)
+
+  @@unique([guildId, channelId])
 }

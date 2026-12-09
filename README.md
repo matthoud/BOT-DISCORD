@@ -61,7 +61,7 @@ Documentation complémentaire :
 | 📅 Événements *(à activer)* | `/event list` `/event-admin create\|edit\|delete` `/reminder create\|list\|delete` |
 | 🎮 Gaming *(à activer)* | `/gaming free\|sources` `/gaming-admin setup\|config\|filters\|mention\|test\|pause\|resume` |
 | 📡 Flux RSS *(à activer)* | `/rss add\|remove\|list\|info\|test\|pause\|resume\|refresh\|edit\|filters` `/rss config view\|category-add\|category-edit\|category-remove` |
-| 🔒 Sécurité *(à activer)* | `/security status\|incidents\|incident` `/security-admin config\|alerts\|exempt-add\|exempt-remove\|test-alert\|quarantine-setup` `/quarantine add\|remove\|list\|info` |
+| 🔒 Sécurité *(à activer)* | `/security status\|incidents\|incident\|raid-start\|raid-end` `/security-admin config\|alerts\|exempt-add\|exempt-remove\|test-alert\|quarantine-setup\|antiraid\|raid-channel-add\|raid-channel-remove\|new-accounts` `/quarantine add\|remove\|list\|info` |
 
 Les modules marqués *(à activer)* sont inactifs sur un serveur tant qu'un administrateur n'a pas
 lancé `/module enable`.
@@ -939,6 +939,49 @@ si le serveur et le membre l'acceptent. Un membre qui quitte puis rejoint le ser
 quarantaine la retrouve aussitôt, et le staff reçoit un incident « Contournement des règles ».
 Les commandes `/quarantine` sont réservées à « Exclure temporairement des membres ».
 
+**Anti-raid.** Le bot compte les arrivées sur une fenêtre glissante et fixe un niveau de sécurité :
+
+| Niveau | Déclenchement (réglages par défaut) | Actions possibles |
+|---|---|---|
+| 🟢 Normal | — | — |
+| 🟡 Vigilance | la moitié du seuil (5 arrivées en 30 s) | incident et alerte |
+| 🟠 Alerte | le seuil (10 arrivées en 30 s), ou 5 comptes récents | quarantaine des arrivants, y compris ceux déjà arrivés dans la fenêtre |
+| 🔴 Verrouillage | le double du seuil (20 arrivées en 30 s) | en plus : mode lent et blocage de l'écriture dans les salons protégés |
+
+Chaque changement de niveau crée un incident (Avertissement, Incident important ou Incident
+critique) et une alerte au staff. **Rien n'est activé par défaut** : sans réglage, l'anti-raid est
+inactif ; une fois activé sans action cochée, il ne fait qu'enregistrer des incidents.
+
+| Commande | Effet |
+|---|---|
+| `/security-admin antiraid [actif] [seuil] [fenetre] [comptes-recents] [quarantaine-arrivants] [mode-lent] [verrouiller] [fin-auto]` | Réglages de la détection et des actions |
+| `/security-admin raid-channel-add` / `raid-channel-remove` | Salons protégés (25 au plus) : ceux qui passent en mode lent ou sont verrouillés |
+| `/security raid-start niveau:…` | Passe manuellement à Vigilance, Alerte ou Verrouillage |
+| `/security raid-end [lever-quarantaines]` | Revient au niveau normal et restaure les salons ; lève aussi, si demandé, les quarantaines posées par l'anti-raid |
+
+L'état d'origine de chaque salon (mode lent, permissions d'écriture de @everyone) est enregistré
+en base avant le verrouillage, puis restauré exactement, même après un redémarrage du bot. Le staff
+garde la parole si ses rôles ont une autorisation explicite dans le salon. Sans arrivée suspecte
+pendant `fin-auto` minutes (30 par défaut, 0 = fin manuelle), le serveur revient seul au niveau
+normal ; chaque nouvelle arrivée pendant une alerte repousse cette échéance. `/security status`
+affiche le niveau, son échéance et les salons qui resteraient à restaurer.
+
+Le bot ne désactive pas les invitations du serveur : cela demanderait la permission « Gérer le
+serveur », qu'il n'a volontairement pas.
+
+**Comptes récents.** `/security-admin new-accounts [age-min] [alerte] [quarantaine]` règle le
+traitement des nouveaux arrivants selon le risque de leur compte :
+
+| Risque | Critère |
+|---|---|
+| Élevé | compte créé il y a moins de 24 heures |
+| Moyen | compte plus jeune que l'âge minimal (7 jours par défaut) |
+| Faible | compte de moins du double de cet âge, sans avatar personnalisé |
+
+On choisit à partir de quel risque le staff est alerté et à partir duquel le membre est mis en
+quarantaine (« jamais » par défaut pour les deux). Un compte récent n'est **jamais** banni
+automatiquement : l'âge d'un compte est un indice, pas une preuve.
+
 ## Ajouter une commande
 
 Créez un fichier dans `src/modules/<module>/commands/`. Il est chargé automatiquement.
@@ -1092,8 +1135,8 @@ le client HTTP (adresses internes, redirections, taille, délai), à l'aide d'un
 **Tests d'intégration.** Ils s'exécutent sur une vraie base PostgreSQL, jetable :
 
 ```bash
-docker compose --profile test up -d db-test     # base en mémoire sur 127.0.0.1:55432
-TEST_DATABASE_URL=postgresql://bot_test:bot_test@127.0.0.1:55432/bot_test npm run test:integration
+docker compose --profile test up -d db-test     # base en mémoire sur 127.0.0.1:15432
+TEST_DATABASE_URL=postgresql://bot_test:bot_test@127.0.0.1:15432/bot_test npm run test:integration
 docker compose --profile test down              # arrêt : les données disparaissent
 ```
 

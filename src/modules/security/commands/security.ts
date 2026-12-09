@@ -1,5 +1,5 @@
 import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
-import type { IncidentSeverity, IncidentStatus } from '@prisma/client';
+import type { IncidentSeverity, IncidentStatus, SecurityLevel } from '@prisma/client';
 import {
   countIncidents,
   countIncidentsBySeverity,
@@ -9,11 +9,17 @@ import {
   type IncidentFilters,
 } from '../../../core/database/repositories/security.repository';
 import { BotError } from '../../../core/errors/BotError';
-import { baseEmbed } from '../../../core/ui/embeds';
+import { baseEmbed, successEmbed } from '../../../core/ui/embeds';
 import { paginate } from '../../../core/ui/paginate';
 import type { Command } from '../../../types';
 import { timestamp, truncate } from '../../../utils/format';
 import { buildIncidentButtons, buildIncidentEmbed, resolveAlertChannel } from '../services/alerts';
+import {
+  endRaidManually,
+  LEVEL_LABELS,
+  pendingRestorations,
+  setLevelManually,
+} from '../services/antiraid.service';
 import {
   severitiesFrom,
   SEVERITIES,
@@ -79,6 +85,35 @@ const command: Command = {
             .setMinValue(1)
             .setRequired(true),
         ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('raid-start')
+        .setDescription(
+          'Passe le serveur à un niveau de sécurité élevé (actions anti-raid configurées).',
+        )
+        .addStringOption((option) =>
+          option
+            .setName('niveau')
+            .setDescription('Niveau à appliquer')
+            .setRequired(true)
+            .addChoices(
+              ...(['VIGILANCE', 'ALERT', 'LOCKDOWN'] as const).map((value) => ({
+                name: `${LEVEL_LABELS[value].emoji} ${LEVEL_LABELS[value].name}`,
+                value,
+              })),
+            ),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('raid-end')
+        .setDescription('Revient au niveau normal et restaure les salons verrouillés.')
+        .addBooleanOption((option) =>
+          option
+            .setName('lever-quarantaines')
+            .setDescription('Lever aussi les quarantaines posées par l’anti-raid (non par défaut)'),
+        ),
     ),
   userPermissions: [PermissionFlagsBits.ModerateMembers],
   cooldown: 3,
@@ -86,6 +121,49 @@ const command: Command = {
   async execute(interaction) {
     const guildId = interaction.guildId;
     const subcommand = interaction.options.getSubcommand();
+
+    if (subcommand === 'raid-start') {
+      const level = interaction.options.getString('niveau', true) as SecurityLevel;
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const config = await setLevelManually(interaction.guild, level, interaction.member);
+      const label = LEVEL_LABELS[level];
+      await interaction.editReply({
+        embeds: [
+          successEmbed(
+            `Niveau de sécurité : ${label.emoji} **${label.name}**. ${
+              config.levelUntil
+                ? `Retour automatique à la normale ${timestamp(config.levelUntil, 'R')} sans nouvelle arrivée suspecte.`
+                : 'Fin manuelle avec `/security raid-end`.'
+            }\nLe détail des actions appliquées est dans l’incident correspondant (\`/security incidents\`).`,
+          ),
+        ],
+      });
+      return;
+    }
+
+    if (subcommand === 'raid-end') {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const report = await endRaidManually(
+        interaction.guild,
+        interaction.member,
+        interaction.options.getBoolean('lever-quarantaines') ?? false,
+      );
+      const lines = [
+        report.previous === 'NORMAL'
+          ? 'Le serveur était déjà au niveau normal.'
+          : 'Retour au niveau normal.',
+        report.lockdown.changed > 0 ? `${report.lockdown.changed} salon(s) restauré(s).` : null,
+        report.lockdown.failed.length > 0
+          ? `⚠️ ${report.lockdown.failed.length} salon(s) non restauré(s) : ${report.lockdown.failed.map((id) => `<#${id}>`).join(', ')}. Vérifiez mes permissions, puis relancez la commande.`
+          : null,
+        report.released > 0 ? `${report.released} quarantaine(s) anti-raid levée(s).` : null,
+      ].filter(Boolean);
+      await interaction.editReply({
+        embeds: [successEmbed(lines.join('\n'))],
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
 
     if (subcommand === 'incident') {
       const incident = await getIncident(guildId, interaction.options.getInteger('numero', true));
@@ -111,6 +189,21 @@ const command: Command = {
         SEVERITIES.map(
           (severity) => `${SEVERITY_LABELS[severity].emoji} ${byLevel[severity]}`,
         ).join(' · ');
+      const level = LEVEL_LABELS[config.level];
+      const pending = await pendingRestorations(guildId);
+      const raid = [
+        `${level.emoji} **${level.name}**${config.levelSince && config.level !== 'NORMAL' ? ` depuis ${timestamp(config.levelSince, 'R')}` : ''}${
+          config.levelUntil ? `, fin automatique ${timestamp(config.levelUntil, 'R')}` : ''
+        }`,
+        config.antiRaidEnabled
+          ? `Anti-raid actif : alerte à ${config.raidJoinThreshold} arrivées en ${config.raidJoinWindowSeconds} s.`
+          : 'Anti-raid désactivé (`/security-admin antiraid`).',
+        pending > 0
+          ? `⚠️ ${pending} salon(s) encore verrouillé(s) : relancez \`/security raid-end\`.`
+          : null,
+      ]
+        .filter(Boolean)
+        .join('\n');
       const alerts =
         'channel' in alert
           ? `${alert.channel}, à partir de « ${SEVERITY_LABELS[config.alertMinSeverity].name} »`
@@ -120,6 +213,7 @@ const command: Command = {
           baseEmbed()
             .setTitle(`🔒 Sécurité — ${interaction.guild.name}`)
             .addFields(
+              { name: 'Niveau de sécurité', value: raid },
               { name: 'Alertes au staff', value: alerts },
               { name: 'Incidents (24 h)', value: counts(day), inline: true },
               { name: 'Incidents (7 jours)', value: counts(week), inline: true },

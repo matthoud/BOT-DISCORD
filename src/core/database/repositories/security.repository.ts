@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type {
+  RaidChannelSnapshot,
   IncidentSeverity,
   IncidentStatus,
   IncidentType,
@@ -16,17 +17,9 @@ const configCache = new TtlCache<string, SecurityConfig>(CONFIG_CACHE_TTL_MS);
 
 /* ------------------------------------------------------------- Configuration */
 
+/** Tous les réglages modifiables (le compteur d'incidents est géré à part). */
 export type SecurityConfigUpdate = Partial<
-  Pick<
-    SecurityConfig,
-    | 'alertChannelId'
-    | 'alertMinSeverity'
-    | 'quarantineRoleId'
-    | 'quarantineChannelId'
-    | 'exemptUserIds'
-    | 'exemptRoleIds'
-    | 'ignoredChannelIds'
-  >
+  Omit<SecurityConfig, 'guildId' | 'incidentCounter' | 'updatedAt'>
 >;
 
 export async function getSecurityConfig(guildId: string): Promise<SecurityConfig> {
@@ -54,7 +47,7 @@ export async function updateSecurityConfig(
 /** Ajoute ou retire un identifiant d'une liste d'exemptions, sans écraser une modification simultanée. */
 export async function toggleListEntry(
   guildId: string,
-  field: 'exemptUserIds' | 'exemptRoleIds' | 'ignoredChannelIds',
+  field: 'exemptUserIds' | 'exemptRoleIds' | 'ignoredChannelIds' | 'raidProtectedChannelIds',
   id: string,
   add: boolean,
   max: number,
@@ -216,6 +209,8 @@ export interface QuarantineInput {
   reason: string;
   removedRoleIds: string[];
   expiresAt: Date | null;
+  /** Protection automatique à l'origine de la quarantaine ; `null` = manuelle. */
+  rule?: string | null;
 }
 
 /**
@@ -315,4 +310,46 @@ export async function addRemovedRoles(id: number, roleIds: string[]): Promise<vo
     where: { id },
     data: { removedRoleIds: [...new Set([...record.removedRoleIds, ...roleIds])] },
   });
+}
+
+/* -------------------------------------------------------------------- Anti-raid */
+
+/** Quarantaines actives posées par une protection automatique donnée. */
+export async function listActiveQuarantinesByRule(
+  guildId: string,
+  rule: string,
+): Promise<QuarantineRecord[]> {
+  return prisma.quarantineRecord.findMany({ where: { guildId, rule, releasedAt: null } });
+}
+
+/** Serveurs dont le niveau de sécurité élevé est arrivé à échéance (y compris pendant un arrêt du bot). */
+export async function findExpiredSecurityLevels(now: Date): Promise<SecurityConfig[]> {
+  return prisma.securityConfig.findMany({
+    where: { level: { not: 'NORMAL' }, levelUntil: { lte: now } },
+  });
+}
+
+/**
+ * Mémorise l'état d'origine d'un salon avant le verrouillage. Si un état est déjà enregistré
+ * (verrouillage déjà en cours), il est conservé : c'est lui qu'il faudra restaurer.
+ */
+export async function saveRaidSnapshot(
+  guildId: string,
+  channelId: string,
+  previousSlowmode: number | null,
+  previousLock: string | null,
+): Promise<boolean> {
+  const { count } = await prisma.raidChannelSnapshot.createMany({
+    data: [{ guildId, channelId, previousSlowmode, previousLock }],
+    skipDuplicates: true,
+  });
+  return count > 0;
+}
+
+export async function listRaidSnapshots(guildId: string): Promise<RaidChannelSnapshot[]> {
+  return prisma.raidChannelSnapshot.findMany({ where: { guildId } });
+}
+
+export async function deleteRaidSnapshot(id: number): Promise<void> {
+  await prisma.raidChannelSnapshot.deleteMany({ where: { id } });
 }
